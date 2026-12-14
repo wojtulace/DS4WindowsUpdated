@@ -16,6 +16,7 @@ using System.Windows.Shapes;
 using NonFormTimer = System.Timers.Timer;
 using DS4WinWPF.DS4Forms.ViewModels;
 using DS4Windows;
+using DS4Windows.DS4Control;
 using System.ComponentModel;
 using System.Windows.Forms;
 using Application = System.Windows.Application;
@@ -861,6 +862,8 @@ namespace DS4WinWPF.DS4Forms
             {
                 inputTimer.Start();
             }
+
+            RefreshAudioHapticsStatusAsync();
         }
 
         private void StopEditorBindings()
@@ -1087,6 +1090,7 @@ namespace DS4WinWPF.DS4Forms
                 {
                     currentProfile.SaveProfile(deviceNum);
                     currentProfile.FireSaved();
+                    App.rootHub?.SyncAudioHaptics();
                     result = true;
                 }
                 else
@@ -1874,6 +1878,128 @@ namespace DS4WinWPF.DS4Forms
                 profileStream.Close();
                 dialogStream.Close();
             }
+        }
+
+        private const string AudioHapticsDefaultSourceLabel = "Default Windows Playback";
+        private bool updatingAudioHapticsSourceCombo;
+
+        private async void RefreshAudioHapticsStatusAsync()
+        {
+            if (audioHapticsStatusTxt != null)
+            {
+                audioHapticsStatusTxt.Text = "Probing audio devices...";
+            }
+
+            var probeTask = Task.Run(() => (
+                Status: AudioHapticsEngine.ProbeTargetEndpointStatus(),
+                Sources: AudioHapticsEngine.ListRenderEndpointNames()
+            ));
+
+            var result = await probeTask;
+
+            if (audioHapticsStatusTxt != null)
+            {
+                audioHapticsStatusTxt.Text = result.Status;
+            }
+
+            if (audioHapticsSourceCombo != null && profileSettingsVM != null)
+            {
+                string savedSource = profileSettingsVM.AudioHapticsSourceDevice ?? string.Empty;
+                updatingAudioHapticsSourceCombo = true;
+                try
+                {
+                    audioHapticsSourceCombo.Items.Clear();
+                    audioHapticsSourceCombo.Items.Add(AudioHapticsDefaultSourceLabel);
+
+                    int selectedIndex = 0;
+                    foreach (string name in result.Sources)
+                    {
+                        int idx = audioHapticsSourceCombo.Items.Add(name);
+                        if (!string.IsNullOrEmpty(savedSource) &&
+                            string.Equals(name, savedSource, StringComparison.OrdinalIgnoreCase))
+                        {
+                            selectedIndex = idx;
+                        }
+                    }
+
+                    if (!string.IsNullOrEmpty(savedSource) && selectedIndex == 0)
+                    {
+                        selectedIndex = audioHapticsSourceCombo.Items.Add(savedSource);
+                    }
+
+                    audioHapticsSourceCombo.SelectedIndex = selectedIndex;
+                }
+                finally
+                {
+                    updatingAudioHapticsSourceCombo = false;
+                }
+            }
+        }
+
+        private void AudioHapticsSourceCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (updatingAudioHapticsSourceCombo || profileSettingsVM == null || audioHapticsSourceCombo == null)
+            {
+                return;
+            }
+
+            if (audioHapticsSourceCombo.SelectedIndex <= 0)
+            {
+                profileSettingsVM.AudioHapticsSourceDevice = string.Empty;
+            }
+            else if (audioHapticsSourceCombo.SelectedItem is string selectedName)
+            {
+                profileSettingsVM.AudioHapticsSourceDevice = selectedName;
+            }
+        }
+
+        private void AudioHapticsGainLowBtn_Click(object sender, RoutedEventArgs e)
+        {
+            if (profileSettingsVM != null) profileSettingsVM.AudioHapticsGain = 60;
+        }
+
+        private void AudioHapticsGainMedBtn_Click(object sender, RoutedEventArgs e)
+        {
+            if (profileSettingsVM != null) profileSettingsVM.AudioHapticsGain = 100;
+        }
+
+        private void AudioHapticsGainHighBtn_Click(object sender, RoutedEventArgs e)
+        {
+            if (profileSettingsVM != null) profileSettingsVM.AudioHapticsGain = 150;
+        }
+
+        private void AudioHapticsRefreshBtn_Click(object sender, RoutedEventArgs e)
+        {
+            RefreshAudioHapticsStatusAsync();
+        }
+
+        private async void AudioHapticsTestBtn_Click(object sender, RoutedEventArgs e)
+        {
+            if (audioHapticsTestBtn == null || profileSettingsVM == null) return;
+
+            audioHapticsTestBtn.IsEnabled = false;
+            if (audioHapticsStatusTxt != null)
+            {
+                audioHapticsStatusTxt.Text = "Playing test haptic pulse on channels 3–4...";
+            }
+
+            try
+            {
+                string result = await AudioHapticsEngine.PlayTestPulseAsync(profileSettingsVM.AudioHapticsGain);
+                if (audioHapticsStatusTxt != null)
+                {
+                    audioHapticsStatusTxt.Text = result;
+                }
+            }
+            finally
+            {
+                audioHapticsTestBtn.IsEnabled = true;
+            }
+        }
+
+        private void AudioHapticsResetBtn_Click(object sender, RoutedEventArgs e)
+        {
+            profileSettingsVM?.ResetAudioHapticsTuning();
         }
     }
 

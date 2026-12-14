@@ -2521,6 +2521,8 @@ namespace DS4Windows
             get => m_Config.dualSenseHapticPowerLevel;
             set => m_Config.dualSenseHapticPowerLevel = value;
         }
+
+        public static AudioHapticsSettings[] AudioHapticsSettings => m_Config.audioHapticsSettings;
         //
         // End of DualSense specific profile settings
 
@@ -3646,6 +3648,14 @@ namespace DS4Windows
         public byte[] dualSenseHapticPowerLevel = new byte[Global.TEST_PROFILE_ITEM_COUNT]
         {
             0,0,0,0,0,0,0,0,0
+        };
+        public AudioHapticsSettings[] audioHapticsSettings = new AudioHapticsSettings[Global.TEST_PROFILE_ITEM_COUNT]
+        {
+            new AudioHapticsSettings(), new AudioHapticsSettings(),
+            new AudioHapticsSettings(), new AudioHapticsSettings(),
+            new AudioHapticsSettings(), new AudioHapticsSettings(),
+            new AudioHapticsSettings(), new AudioHapticsSettings(),
+            new AudioHapticsSettings(),
         };
         //
         // End of DualSense specific profile options
@@ -9682,6 +9692,7 @@ namespace DS4Windows
             touchMStickInfo[device].Reset();
             touchpadButtonMode[device] = TouchButtonActivationMode.Click;
             outputDevType[device] = DEFAULT_OUT_CONT_TYPE;
+            audioHapticsSettings[device].Reset();
             ds4Mapping = false;
         }
 

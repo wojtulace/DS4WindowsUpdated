@@ -1245,6 +1245,12 @@ namespace DS4WinWPF.DS4Control.DTOXml
             get; set;
         }
 
+        [XmlElement("AudioHaptics")]
+        public AudioHapticsSettingsSerialize AudioHaptics
+        {
+            get; set;
+        }
+
         [XmlElement("L2OutputCurveMode")]
         public string L2OutputCurveMode
         {
@@ -1456,6 +1462,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
             LSOutputSettings = new StickModeOutputSettings();
             RSOutputSettings = new StickModeOutputSettings();
             DualSenseControllerSettings = new DualSenseControllerSettings();
+            AudioHaptics = new AudioHapticsSettingsSerialize();
             TouchpadAbsMouseSettings = new TouchpadAbsMouseSettingsSerialize();
             AbsMouseRegionSettings = new AbsMouseRegionSettingsSerializer();
             Control = new DS4ControlAssignementSerializer();
@@ -1726,6 +1733,18 @@ namespace DS4WinWPF.DS4Control.DTOXml
                     EnableGenericRumbleRescale = source.useGenericRumbleRescaleForDualSenses[deviceIndex],
                     HapticPowerLevel = source.dualSenseHapticPowerLevel[deviceIndex],
                 }
+            };
+
+            AudioHaptics = new AudioHapticsSettingsSerialize()
+            {
+                Enabled = source.audioHapticsSettings[deviceIndex].Enabled,
+                Mode = source.audioHapticsSettings[deviceIndex].Mode,
+                SourceDeviceName = source.audioHapticsSettings[deviceIndex].SourceDeviceName ?? string.Empty,
+                GainPercent = source.audioHapticsSettings[deviceIndex].GainPercent,
+                BassFocus = source.audioHapticsSettings[deviceIndex].BassFocus,
+                Response = source.audioHapticsSettings[deviceIndex].Response,
+                Attack = source.audioHapticsSettings[deviceIndex].Attack,
+                Release = source.audioHapticsSettings[deviceIndex].Release,
             };
 
             L2OutputCurveCustom = source.l2OutBezierCurveObj[deviceIndex].CustomDefinition;
@@ -2336,6 +2355,23 @@ namespace DS4WinWPF.DS4Control.DTOXml
                     destination.useGenericRumbleRescaleForDualSenses[deviceIndex] = DualSenseControllerSettings.RumbleSettingsGroup.EnableGenericRumbleRescale;
                     destination.dualSenseHapticPowerLevel[deviceIndex] = DualSenseControllerSettings.RumbleSettingsGroup.HapticPowerLevel;
                 }
+            }
+
+            if (AudioHaptics != null)
+            {
+                var target = destination.audioHapticsSettings[deviceIndex];
+                target.Enabled = AudioHaptics.Enabled;
+                target.Mode = Math.Clamp(AudioHaptics.Mode, 0, 1);
+                target.SourceDeviceName = AudioHaptics.SourceDeviceName ?? string.Empty;
+                target.GainPercent = Math.Clamp(AudioHaptics.GainPercent, 0, 200);
+                target.BassFocus = Math.Clamp(AudioHaptics.BassFocus, 0, 3);
+                target.Response = Math.Clamp(AudioHaptics.Response, 0, 2);
+                target.Attack = Math.Clamp(AudioHaptics.Attack, 0, 3);
+                target.Release = Math.Clamp(AudioHaptics.Release, 0, 3);
+            }
+            else
+            {
+                destination.audioHapticsSettings[deviceIndex].Reset();
             }
 
             destination.l2OutBezierCurveObj[deviceIndex].CustomDefinition = L2OutputCurveCustom;
@@ -3113,6 +3149,45 @@ namespace DS4WinWPF.DS4Control.DTOXml
         {
             RumbleSettingsGroup = new RumbleSettings();
         }
+    }
+
+    public class AudioHapticsSettingsSerialize
+    {
+        private bool _enabled = false;
+        [XmlIgnore]
+        public bool Enabled
+        {
+            get => _enabled;
+            set => _enabled = value;
+        }
+
+        [XmlElement("Enabled")]
+        public string EnabledString
+        {
+            get => _enabled.ToString();
+            set => _enabled = XmlDataUtilities.StrToBool(value);
+        }
+
+        [XmlElement("Mode")]
+        public int Mode { get; set; } = 0;
+
+        [XmlElement("SourceDeviceName")]
+        public string SourceDeviceName { get; set; } = string.Empty;
+
+        [XmlElement("GainPercent")]
+        public int GainPercent { get; set; } = 100;
+
+        [XmlElement("BassFocus")]
+        public int BassFocus { get; set; } = 1;
+
+        [XmlElement("Response")]
+        public int Response { get; set; } = 1;
+
+        [XmlElement("Attack")]
+        public int Attack { get; set; } = 1;
+
+        [XmlElement("Release")]
+        public int Release { get; set; } = 1;
     }
 
     public class TouchpadAbsMouseSettingsSerialize

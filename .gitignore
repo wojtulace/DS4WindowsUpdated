@@ -332,7 +332,8 @@ ASALocalRun/
 !DS4Windows/libs/x64/
 !DS4Windows/libs/x86/
 
-# Local private conversation exports / notes
+# Local private conversation exports / notes / reference repos
 gemini_ga-*.json
+DS5_Bridge/
 
 

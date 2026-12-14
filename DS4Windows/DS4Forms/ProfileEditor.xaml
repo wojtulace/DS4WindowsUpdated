@@ -2269,6 +2269,120 @@
                 </ScrollViewer>
 
             </TabItem>
+
+            <TabItem Header="Audio Haptics">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="6">
+                        <GroupBox Header="Audio-Reactive Haptics (DS5 Bridge / DualSense USB)" Padding="6">
+                            <StackPanel>
+                                <CheckBox x:Name="audioHapticsEnableCk"
+                                          Content="Enable Audio Haptics for this profile"
+                                          IsChecked="{Binding AudioHapticsEnabled}"
+                                          Margin="0,2,0,6" />
+                                <TextBlock Text="Note: Designed for Raspberry Pi Pico with DS5 Bridge firmware (or DualSense connected via USB with 4-channel USB Audio). Does NOT work over standard Windows Bluetooth. Captures selected Windows playback audio via WASAPI loopback and drives DualSense haptic channels 3–4; automatically stops when DS4Windows pauses for native DualSense games."
+                                           TextWrapping="Wrap"
+                                           Opacity="0.8"
+                                           Margin="0,0,0,8" />
+
+                                <Grid IsEnabled="{Binding AudioHapticsEnabled}" Margin="0,2,0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="120" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="75" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+
+                                    <Label Content="Gain (%):" Grid.Row="0" Grid.Column="0" VerticalAlignment="Center" />
+                                    <Slider Grid.Row="0" Grid.Column="1" Minimum="0" Maximum="200" TickFrequency="10" IsSnapToTickEnabled="False"
+                                            VerticalAlignment="Center" Margin="4,4,8,4"
+                                            Value="{Binding AudioHapticsGain, FallbackValue=100}" />
+                                    <xctk:IntegerUpDown d:IsHidden="True" Grid.Row="0" Grid.Column="2" Minimum="0" Maximum="200" Increment="5"
+                                                        Height="22" VerticalAlignment="Center"
+                                                        Value="{Binding AudioHapticsGain, FallbackValue=100}" />
+
+                                    <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal" Margin="4,2,0,4">
+                                        <Button Content="Low" Width="64" Height="22" ToolTip="Set Gain to 60%" Click="AudioHapticsGainLowBtn_Click" />
+                                        <Button Content="Medium" Width="64" Height="22" Margin="6,0,0,0" ToolTip="Set Gain to 100%" Click="AudioHapticsGainMedBtn_Click" />
+                                        <Button Content="High" Width="64" Height="22" Margin="6,0,0,0" ToolTip="Set Gain to 150%" Click="AudioHapticsGainHighBtn_Click" />
+                                    </StackPanel>
+
+                                    <Label Content="Audio Source:" Grid.Row="2" Grid.Column="0" VerticalAlignment="Center" Margin="0,4,0,0" />
+                                    <ComboBox x:Name="audioHapticsSourceCombo" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Margin="4,4,0,0"
+                                              SelectionChanged="AudioHapticsSourceCombo_SelectionChanged"
+                                              ToolTip="Windows playback device to capture via WASAPI loopback (Default follows current Windows output)." />
+
+                                    <Label Content="Rumble Mode:" Grid.Row="3" Grid.Column="0" VerticalAlignment="Center" Margin="0,4,0,0" />
+                                    <ComboBox Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Margin="4,4,0,0"
+                                              SelectedIndex="{Binding AudioHapticsMode, FallbackValue=0}"
+                                              ToolTip="Mix keeps classic game rumble alongside audio haptics. Replace suppresses classic DualSense rumble so only audio haptics plays.">
+                                        <ComboBoxItem Content="Mix (Keep classic game rumble)" />
+                                        <ComboBoxItem Content="Replace (Suppress classic game rumble)" />
+                                    </ComboBox>
+
+                                    <Label Content="Bass Focus:" Grid.Row="4" Grid.Column="0" VerticalAlignment="Center" Margin="0,4,0,0" />
+                                    <ComboBox Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" Margin="4,4,0,0"
+                                              SelectedIndex="{Binding AudioHapticsBassFocus, FallbackValue=1}"
+                                              ToolTip="Applies a low-pass filter choosing which part of the low-end audio becomes vibration.">
+                                        <ComboBoxItem Content="80 Hz (Deep)" />
+                                        <ComboBoxItem Content="160 Hz (Balanced)" />
+                                        <ComboBoxItem Content="240 Hz (Punchy)" />
+                                        <ComboBoxItem Content="400 Hz (Wide)" />
+                                    </ComboBox>
+
+                                    <Label Content="Response:" Grid.Row="5" Grid.Column="0" VerticalAlignment="Center" Margin="0,4,0,0" />
+                                    <ComboBox Grid.Row="5" Grid.Column="1" Grid.ColumnSpan="2" Margin="4,4,0,0"
+                                              SelectedIndex="{Binding AudioHapticsResponse, FallbackValue=1}"
+                                              ToolTip="Controls how strongly haptics react to audio, especially louder peaks.">
+                                        <ComboBoxItem Content="Subtle" />
+                                        <ComboBoxItem Content="Dynamic (Balanced)" />
+                                        <ComboBoxItem Content="Aggressive (Strong)" />
+                                    </ComboBox>
+
+                                    <Label Content="Attack:" Grid.Row="6" Grid.Column="0" VerticalAlignment="Center" Margin="0,4,0,0" />
+                                    <ComboBox Grid.Row="6" Grid.Column="1" Grid.ColumnSpan="2" Margin="4,4,0,0"
+                                              SelectedIndex="{Binding AudioHapticsAttack, FallbackValue=1}"
+                                              ToolTip="Controls how quickly the haptics ramp when a sound rises or spikes.">
+                                        <ComboBoxItem Content="Slow Ramp" />
+                                        <ComboBoxItem Content="Medium Ramp (Balanced)" />
+                                        <ComboBoxItem Content="Fast Ramp" />
+                                        <ComboBoxItem Content="Instant Ramp" />
+                                    </ComboBox>
+
+                                    <Label Content="Release:" Grid.Row="7" Grid.Column="0" VerticalAlignment="Center" Margin="0,4,0,0" />
+                                    <ComboBox Grid.Row="7" Grid.Column="1" Grid.ColumnSpan="2" Margin="4,4,0,0"
+                                              SelectedIndex="{Binding AudioHapticsRelease, FallbackValue=1}"
+                                              ToolTip="Controls how quickly the haptics fade when a sound drops.">
+                                        <ComboBoxItem Content="Fast Fade" />
+                                        <ComboBoxItem Content="Medium Fade (Balanced)" />
+                                        <ComboBoxItem Content="Slow Fade" />
+                                        <ComboBoxItem Content="Long Fade" />
+                                    </ComboBox>
+                                </Grid>
+
+                                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                    <Button x:Name="audioHapticsTestBtn" Content="Test Haptics" Width="105" Height="26" Click="AudioHapticsTestBtn_Click" />
+                                    <Button x:Name="audioHapticsRefreshBtn" Content="Refresh Devices" Width="110" Height="26" Margin="8,0,0,0" Click="AudioHapticsRefreshBtn_Click" />
+                                    <Button x:Name="audioHapticsResetBtn" Content="Reset Tuning" Width="95" Height="26" Margin="8,0,0,0" Click="AudioHapticsResetBtn_Click" />
+                                </StackPanel>
+
+                                <TextBlock x:Name="audioHapticsStatusTxt"
+                                           Text="Endpoint status: probing..."
+                                           TextWrapping="Wrap"
+                                           Margin="0,8,0,0" />
+                            </StackPanel>
+                        </GroupBox>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
         </TabControl>
     </DockPanel>
 </UserControl>

@@ -84,6 +84,7 @@ namespace DS4Windows
 
         private UdpServer _udpServer;
         private OutputSlotManager outputslotMan;
+        private readonly AudioHapticsEngine audioHapticsEngine = new AudioHapticsEngine();
 
         private HashSet<string> hidDeviceHidingAffectedDevs = new HashSet<string>();
         private HashSet<string> hidDeviceHidingExemptedDevs = new HashSet<string>();
@@ -1725,6 +1726,7 @@ namespace DS4Windows
 
             inServiceTask = false;
             runHotPlug = true;
+            SyncAudioHaptics();
             ServiceStarted?.Invoke(this, EventArgs.Empty);
             RunningChanged?.Invoke(this, EventArgs.Empty);
             using var process = Process.GetCurrentProcess();
@@ -1801,6 +1803,7 @@ namespace DS4Windows
                 runHotPlug = false;
                 inServiceTask = true;
                 PreServiceStop?.Invoke(this, EventArgs.Empty);
+                audioHapticsEngine.Stop();
 
                 if (showlog)
                     LogDebug(DS4WinWPF.Properties.Resources.StoppingX360);
@@ -2045,6 +2048,10 @@ namespace DS4Windows
 
         private void PrepareConnectedInputControllerSettingEvents(int numControllers, DS4Device device, int index)
         {
+            DS4LightBar.defaultLight = false;
+            DS4LightBar.forcelight[index] = false;
+            DS4LightBar.forcedFlash[index] = 0;
+
             Global.RefreshExtrasButtons(index, GetKnownExtraButtons(device));
             Global.LoadControllerConfigs(device);
             device.LoadStoreSettings();
@@ -2214,33 +2221,90 @@ namespace DS4Windows
 
             device.RumbleAutostopTime = getRumbleAutostopTime(ind);
             device.setRumble(0, 0);
+            DS4LightBar.defaultLight = false;
+            DS4LightBar.forcelight[ind] = false;
+            DS4LightBar.forcedFlash[ind] = 0;
             device.LightBarColor = Global.getMainColor(ind);
+            DS4LightBar.updateLightBar(device, ind);
+            device.ForceOutputDirty();
 
             // DualSense specific profile settings
             if (device is InputDevices.DualSenseDevice dualsense)
             {
-                switch (DualSenseRumbleEmulationMode[ind])
-                {
-                    case InputDevices.DualSenseDevice.RumbleEmulationMode.Disabled:
-                        dualsense.UseRumble = false;
-                        dualsense.UseAccurateRumble = false;
-                        break;
-                    case InputDevices.DualSenseDevice.RumbleEmulationMode.Legacy:
-                        dualsense.UseRumble = true;
-                        dualsense.UseAccurateRumble = false;
-                        break;
-                    case InputDevices.DualSenseDevice.RumbleEmulationMode.Accurate:
-                    default:
-                        dualsense.UseRumble = true;
-                        dualsense.UseAccurateRumble = true;
-                        break;
-                }
+                ApplyDualSenseRumbleConfig(ind, dualsense);
                 dualsense.HapticPowerLevel = DualSenseHapticPowerLevel[ind];
             }
+
+            SyncAudioHaptics();
 
             if (!startUp)
             {
                 CheckLauchProfileOption(ind, device);
+            }
+        }
+
+        private void ApplyDualSenseRumbleConfig(int ind, InputDevices.DualSenseDevice dualsense)
+        {
+            bool suppressForAudioHaptics = Global.AudioHapticsSettings[ind].Enabled &&
+                                           Global.AudioHapticsSettings[ind].Mode == 1;
+            if (suppressForAudioHaptics)
+            {
+                dualsense.UseRumble = false;
+                dualsense.UseAccurateRumble = false;
+                dualsense.setRumble(0, 0);
+                return;
+            }
+
+            switch (DualSenseRumbleEmulationMode[ind])
+            {
+                case InputDevices.DualSenseDevice.RumbleEmulationMode.Disabled:
+                    dualsense.UseRumble = false;
+                    dualsense.UseAccurateRumble = false;
+                    break;
+                case InputDevices.DualSenseDevice.RumbleEmulationMode.Legacy:
+                    dualsense.UseRumble = true;
+                    dualsense.UseAccurateRumble = false;
+                    break;
+                case InputDevices.DualSenseDevice.RumbleEmulationMode.Accurate:
+                default:
+                    dualsense.UseRumble = true;
+                    dualsense.UseAccurateRumble = true;
+                    break;
+            }
+        }
+
+        public void SyncAudioHaptics()
+        {
+            if (!running)
+            {
+                audioHapticsEngine.Stop();
+                return;
+            }
+
+            AudioHapticsSettings activeSettings = null;
+            for (int i = 0; i < CURRENT_DS4_CONTROLLER_LIMIT; i++)
+            {
+                DS4Device dev = DS4Controllers[i];
+                if (dev == null) continue;
+
+                if (dev is InputDevices.DualSenseDevice dualsense)
+                {
+                    ApplyDualSenseRumbleConfig(i, dualsense);
+                }
+
+                if (activeSettings == null && Global.AudioHapticsSettings[i].Enabled)
+                {
+                    activeSettings = Global.AudioHapticsSettings[i];
+                }
+            }
+
+            if (activeSettings != null)
+            {
+                audioHapticsEngine.ApplySettings(activeSettings);
+            }
+            else
+            {
+                audioHapticsEngine.Stop();
             }
         }
 
@@ -2576,6 +2640,7 @@ namespace DS4Windows
                     inWarnMonitor[ind] = false;
                     useDInputOnly[ind] = true;
                     Global.activeOutDevType[ind] = OutContType.None;
+                    SyncAudioHaptics();
                     /* Leave up to Auto Profile system to change the following flags? */
                     //Global.useTempProfile[ind] = false;
                     //Global.tempprofilename[ind] = string.Empty;

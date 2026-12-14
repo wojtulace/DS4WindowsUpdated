@@ -493,6 +493,7 @@ namespace DS4Windows
                 if (currentHap.lightbarState.LightBarColor.red != value.red || currentHap.lightbarState.LightBarColor.green != value.green || currentHap.lightbarState.LightBarColor.blue != value.blue)
                 {
                     currentHap.lightbarState.LightBarColor = value;
+                    currentHap.dirty = true;
                 }
             }
         }
@@ -1974,6 +1975,11 @@ namespace DS4Windows
         public void SetHapticState(ref DS4HapticState hs)
         {
             currentHap = hs;
+            currentHap.dirty = true;
+        }
+
+        public void ForceOutputDirty()
+        {
             currentHap.dirty = true;
         }
 

@@ -174,6 +174,8 @@ namespace DS4Windows.InputDevices
         private uint timeStampPrevious = 0;
         private uint deltaTimeCurrent = 0;
         private bool outputDirty = false;
+        private bool failedWriteRetryPending = false;
+        private Stopwatch failedWriteRetrySw = new Stopwatch();
         private DS4HapticState previousHapticState = new DS4HapticState();
         private byte[] outputBTCrc32Head = new byte[] { 0xA2 };
         //private byte outputPendCount = 0;
@@ -305,12 +307,9 @@ namespace DS4Windows.InputDevices
                 }
             }
 
-            // Need to blank LED lights so lightbar will change colors
-            // as requested
-            if (conType == ConnectionType.BT)
-            {
-                SendInitialBTOutputReport();
-            }
+            // Release/fade out default blue LED pulse on both USB and BT
+            // so the DualSense immediately accepts custom profile lightbar colors.
+            SendInitialOutputReport();
         }
 
         private bool ReadBTFeatureReport(byte[] buffer, int size)
@@ -943,9 +942,20 @@ namespace DS4Windows.InputDevices
                     PrepareOutReport();
                     if (outputDirty)
                     {
-                        WriteReport();
-                        currentHap.dirty = false;
-                        previousHapticState = currentHap;
+                        bool writeOk = WriteReport();
+                        if (writeOk)
+                        {
+                            currentHap.dirty = false;
+                            previousHapticState = currentHap;
+                            failedWriteRetryPending = false;
+                        }
+                        else
+                        {
+                            // Keep previousHapticState unchanged and retry cleanly after a short delay
+                            // so a transient HID write failure never leaves the lightbar stuck.
+                            failedWriteRetryPending = true;
+                            failedWriteRetrySw.Restart();
+                        }
                     }
 
                     outputDirty = false;
@@ -1018,23 +1028,37 @@ namespace DS4Windows.InputDevices
             //hDevice.fileStream.Flush();
         }
 
-        private void SendInitialBTOutputReport()
+        private void SendInitialOutputReport()
         {
+            int reportOffset = conType == ConnectionType.BT ? 1 : 0;
             Array.Clear(outputReport, 0, outputReport.Length);
 
-            outputReport[0] = OUTPUT_REPORT_ID_BT; // Report ID
-            outputReport[1] = OUTPUT_REPORT_ID_DATA;
-            outputReport[3] = 0x15; // Toggle all LED lights. 0x01 | 0x04 | 0x10
+            outputReport[0] = conType == ConnectionType.USB ? OUTPUT_REPORT_ID_USB :
+                OUTPUT_REPORT_ID_BT;
+            if (conType == ConnectionType.BT)
+            {
+                outputReport[1] = OUTPUT_REPORT_ID_DATA;
+            }
 
-            // Need to calculate and populate CRC32 data so controller will accept the report
-            uint calcCrc32 = ~Crc32Algorithm.Compute(outputBTCrc32Head);
-            calcCrc32 = ~Crc32Algorithm.CalculateBasicHash(ref calcCrc32, ref outputReport, 0, BT_OUTPUT_REPORT_LENGTH - 4);
-            outputReport[74] = (byte)calcCrc32;
-            outputReport[75] = (byte)(calcCrc32 >> 8);
-            outputReport[76] = (byte)(calcCrc32 >> 16);
-            outputReport[77] = (byte)(calcCrc32 >> 24);
+            // 0x01 Mic LED | 0x04 Lightbar | 0x08 Release/Reset LEDs | 0x10 Player LEDs
+            outputReport[2 + reportOffset] = 0x1D;
+            // 0x02 Enable lightbar setup control + 0x02 Fade out default blue LED pulse
+            outputReport[39 + reportOffset] = 0x02;
+            outputReport[42 + reportOffset] = 0x02;
+
+            if (conType == ConnectionType.BT)
+            {
+                // Need to calculate and populate CRC32 data so controller will accept the report
+                uint calcCrc32 = ~Crc32Algorithm.Compute(outputBTCrc32Head);
+                calcCrc32 = ~Crc32Algorithm.CalculateBasicHash(ref calcCrc32, ref outputReport, 0, BT_OUTPUT_REPORT_LENGTH - 4);
+                outputReport[74] = (byte)calcCrc32;
+                outputReport[75] = (byte)(calcCrc32 >> 8);
+                outputReport[76] = (byte)(calcCrc32 >> 16);
+                outputReport[77] = (byte)(calcCrc32 >> 24);
+            }
 
             WriteReport();
+            currentHap.dirty = true;
         }
 
         private unsafe void PrepareOutReport()
@@ -1144,7 +1168,8 @@ namespace DS4Windows.InputDevices
                 outputReport[46] = currentHap.lightbarState.LightBarColor.green;
                 outputReport[47] = currentHap.lightbarState.LightBarColor.blue;
 
-                if (currentHap.dirty || !previousHapticState.Equals(currentHap))
+                bool stateChanged = currentHap.dirty || !previousHapticState.Equals(currentHap);
+                if (stateChanged && (!failedWriteRetryPending || failedWriteRetrySw.ElapsedMilliseconds >= 100L))
                 {
                     change = true;
                 }
@@ -1281,7 +1306,8 @@ namespace DS4Windows.InputDevices
                 outputReport[47] = currentHap.lightbarState.LightBarColor.green;
                 outputReport[48] = currentHap.lightbarState.LightBarColor.blue;
 
-                change = currentHap.dirty || !previousHapticState.Equals(currentHap);
+                bool stateChanged = currentHap.dirty || !previousHapticState.Equals(currentHap);
+                change = stateChanged && (!failedWriteRetryPending || failedWriteRetrySw.ElapsedMilliseconds >= 100L);
 
                 // Need to calculate and populate CRC32 data so controller will accept the report
                 uint calcCrc32 = 0;

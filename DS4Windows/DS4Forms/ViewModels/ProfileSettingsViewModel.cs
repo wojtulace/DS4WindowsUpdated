@@ -2992,6 +2992,138 @@ namespace DS4WinWPF.DS4Forms.ViewModels
             set => Global.InverseRumbleMotors[device] = value;
         }
 
+        public bool AudioHapticsEnabled
+        {
+            get => Global.AudioHapticsSettings[device].Enabled;
+            set
+            {
+                if (Global.AudioHapticsSettings[device].Enabled == value) return;
+                Global.AudioHapticsSettings[device].Enabled = value;
+                AudioHapticsEnabledChanged?.Invoke(this, EventArgs.Empty);
+                SyncAudioHapticsIfActive();
+            }
+        }
+        public event EventHandler AudioHapticsEnabledChanged;
+
+        public int AudioHapticsMode
+        {
+            get => Global.AudioHapticsSettings[device].Mode;
+            set
+            {
+                int clamped = Math.Clamp(value, 0, 1);
+                if (Global.AudioHapticsSettings[device].Mode == clamped) return;
+                Global.AudioHapticsSettings[device].Mode = clamped;
+                AudioHapticsModeChanged?.Invoke(this, EventArgs.Empty);
+                SyncAudioHapticsIfActive();
+            }
+        }
+        public event EventHandler AudioHapticsModeChanged;
+
+        public string AudioHapticsSourceDevice
+        {
+            get => Global.AudioHapticsSettings[device].SourceDeviceName ?? string.Empty;
+            set
+            {
+                string normalized = (value ?? string.Empty).Trim();
+                if (string.Equals(Global.AudioHapticsSettings[device].SourceDeviceName ?? string.Empty, normalized, StringComparison.Ordinal))
+                {
+                    return;
+                }
+                Global.AudioHapticsSettings[device].SourceDeviceName = normalized;
+                AudioHapticsSourceDeviceChanged?.Invoke(this, EventArgs.Empty);
+                SyncAudioHapticsIfActive();
+            }
+        }
+        public event EventHandler AudioHapticsSourceDeviceChanged;
+
+        public int AudioHapticsGain
+        {
+            get => Global.AudioHapticsSettings[device].GainPercent;
+            set
+            {
+                int clamped = Math.Clamp(value, 0, 200);
+                if (Global.AudioHapticsSettings[device].GainPercent == clamped) return;
+                Global.AudioHapticsSettings[device].GainPercent = clamped;
+                AudioHapticsGainChanged?.Invoke(this, EventArgs.Empty);
+                SyncAudioHapticsIfActive();
+            }
+        }
+        public event EventHandler AudioHapticsGainChanged;
+
+        public int AudioHapticsBassFocus
+        {
+            get => Global.AudioHapticsSettings[device].BassFocus;
+            set
+            {
+                int clamped = Math.Clamp(value, 0, 3);
+                if (Global.AudioHapticsSettings[device].BassFocus == clamped) return;
+                Global.AudioHapticsSettings[device].BassFocus = clamped;
+                AudioHapticsBassFocusChanged?.Invoke(this, EventArgs.Empty);
+                SyncAudioHapticsIfActive();
+            }
+        }
+        public event EventHandler AudioHapticsBassFocusChanged;
+
+        public int AudioHapticsResponse
+        {
+            get => Global.AudioHapticsSettings[device].Response;
+            set
+            {
+                int clamped = Math.Clamp(value, 0, 2);
+                if (Global.AudioHapticsSettings[device].Response == clamped) return;
+                Global.AudioHapticsSettings[device].Response = clamped;
+                AudioHapticsResponseChanged?.Invoke(this, EventArgs.Empty);
+                SyncAudioHapticsIfActive();
+            }
+        }
+        public event EventHandler AudioHapticsResponseChanged;
+
+        public int AudioHapticsAttack
+        {
+            get => Global.AudioHapticsSettings[device].Attack;
+            set
+            {
+                int clamped = Math.Clamp(value, 0, 3);
+                if (Global.AudioHapticsSettings[device].Attack == clamped) return;
+                Global.AudioHapticsSettings[device].Attack = clamped;
+                AudioHapticsAttackChanged?.Invoke(this, EventArgs.Empty);
+                SyncAudioHapticsIfActive();
+            }
+        }
+        public event EventHandler AudioHapticsAttackChanged;
+
+        public int AudioHapticsRelease
+        {
+            get => Global.AudioHapticsSettings[device].Release;
+            set
+            {
+                int clamped = Math.Clamp(value, 0, 3);
+                if (Global.AudioHapticsSettings[device].Release == clamped) return;
+                Global.AudioHapticsSettings[device].Release = clamped;
+                AudioHapticsReleaseChanged?.Invoke(this, EventArgs.Empty);
+                SyncAudioHapticsIfActive();
+            }
+        }
+        public event EventHandler AudioHapticsReleaseChanged;
+
+        public void ResetAudioHapticsTuning()
+        {
+            AudioHapticsMode = 0;
+            AudioHapticsGain = 100;
+            AudioHapticsBassFocus = 1;
+            AudioHapticsResponse = 1;
+            AudioHapticsAttack = 1;
+            AudioHapticsRelease = 1;
+        }
+
+        private void SyncAudioHapticsIfActive()
+        {
+            if (device < ControlService.CURRENT_DS4_CONTROLLER_LIMIT)
+            {
+                App.rootHub?.SyncAudioHaptics();
+            }
+        }
+
         public ProfileSettingsViewModel(int device)
         {
             this.device = device;

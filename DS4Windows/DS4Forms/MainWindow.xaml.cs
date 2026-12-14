@@ -55,7 +55,12 @@ namespace DS4WinWPF.DS4Forms
         private const int DEFAULT_PROFILE_EDITOR_HEIGHT = 650;
 
         private const int POWER_RESUME = 7;
+        private const int POWER_RESUME_AUTOMATIC = 18;
         private const int POWER_SUSPEND = 4;
+        private const int WM_POWERBROADCAST = 0x0218;
+        private const int PBT_APMSUSPEND = 0x0004;
+        private const int PBT_APMRESUMESUSPEND = 0x0007;
+        private const int PBT_APMRESUMEAUTOMATIC = 0x0012;
 
         private MainWindowsViewModel mainWinVM;
         private StatusLogMsg lastLogMsg = new StatusLogMsg();
@@ -73,6 +78,10 @@ namespace DS4WinWPF.DS4Forms
         private NonFormTimer autoProfilesTimer;
         private AutoProfileChecker autoprofileChecker;
         private readonly SemaphoreSlim serviceChangeLock = new SemaphoreSlim(1, 1);
+        private readonly object powerEventLock = new object();
+        private DateTime lastSuspendEventUtc = DateTime.MinValue;
+        private DateTime lastResumeEventUtc = DateTime.MinValue;
+        private int resumeRestartPending = 0;
         private MuteRawInputWatcher muteRawInputWatcher;
         private ProfileEditor editor;
         private bool preserveSize = true;
@@ -547,62 +556,141 @@ Suspend support not enabled.", true);
             short evType = Convert.ToInt16(e.NewEvent.GetPropertyValue("EventType"));
             switch (evType)
             {
-                // Wakeup from Suspend
+                // Wakeup from Suspend / Hibernate
                 case POWER_RESUME:
-                    {
-                        DS4LightBar.shuttingdown = false;
-                        App.rootHub.suspending = false;
-
-                        if (wasrunning)
-                        {
-                            wasrunning = false;
-                            Dispatcher.Invoke(() =>
-                            {
-                                StartStopBtn.IsEnabled = false;
-                            });
-
-                            Program.rootHub.LogDebug(DS4WinWPF.Translations.Strings.WakeupFromSuspend);
-                            //Program.rootHub.LogDebug($"{Thread.CurrentThread.ManagedThreadId}");
-
-                            //Thread.Sleep(60000);
-                            //App.rootHub.Start();
-
-                            //Task startupTask = Task.Run(() =>
-                            Task startupTask = Task.Delay(5000).ContinueWith(t =>
-                            {
-                                App.rootHub.Start();
-                            });
-
-                            // Log exceptions that might occur
-                            Util.LogAssistBackgroundTask(startupTask);
-                        }
-                    }
-
+                case POWER_RESUME_AUTOMATIC:
+                    HandlePowerResume($"WMI:{evType}");
                     break;
                 // Entering Suspend
                 case POWER_SUSPEND:
-                    {
-                        DS4LightBar.shuttingdown = true;
-                        Program.rootHub.suspending = true;
-
-                        if (App.rootHub.running)
-                        {
-                            //Dispatcher.Invoke(() =>
-                            //{
-                            //    StartStopBtn.IsEnabled = false;
-                            //});
-
-                            App.rootHub.Stop(immediateUnplug: true);
-                            wasrunning = true;
-
-                            Thread.Sleep(1000);
-                        }
-                    }
-
+                    HandlePowerSuspend($"WMI:{evType}");
                     break;
 
                 default: break;
             }
+        }
+
+        private void HandlePowerSuspend(string source)
+        {
+            lock (powerEventLock)
+            {
+                DateTime now = DateTime.UtcNow;
+                if ((now - lastSuspendEventUtc).TotalSeconds < 3.0)
+                {
+                    return;
+                }
+                lastSuspendEventUtc = now;
+            }
+
+            DS4LightBar.shuttingdown = true;
+            Program.rootHub.suspending = true;
+
+            Dispatcher.BeginInvoke((Action)(() =>
+            {
+                StopMuteWatcher();
+            }));
+
+            if (App.rootHub.running)
+            {
+                wasrunning = true;
+                Task stopTask = Task.Run(async () =>
+                {
+                    await serviceChangeLock.WaitAsync();
+                    try
+                    {
+                        if (App.rootHub.running)
+                        {
+                            App.rootHub.Stop(immediateUnplug: true);
+                        }
+                    }
+                    finally
+                    {
+                        serviceChangeLock.Release();
+                    }
+                });
+
+                Util.LogAssistBackgroundTask(stopTask);
+            }
+        }
+
+        private void HandlePowerResume(string source)
+        {
+            lock (powerEventLock)
+            {
+                DateTime now = DateTime.UtcNow;
+                if ((now - lastResumeEventUtc).TotalSeconds < 4.0)
+                {
+                    return;
+                }
+                lastResumeEventUtc = now;
+            }
+
+            DS4LightBar.shuttingdown = false;
+            App.rootHub.suspending = false;
+
+            bool shouldRestart = wasrunning || App.rootHub.running;
+            if (!shouldRestart)
+            {
+                return;
+            }
+
+            if (Interlocked.CompareExchange(ref resumeRestartPending, 1, 0) != 0)
+            {
+                return;
+            }
+
+            wasrunning = false;
+            Program.rootHub.LogDebug($"{DS4WinWPF.Translations.Strings.WakeupFromSuspend} ({source}) - restarting service in 5s");
+
+            Task resumeTask = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(5000);
+                    if (Dispatcher.HasShutdownStarted) return;
+
+                    await serviceChangeLock.WaitAsync();
+                    try
+                    {
+                        if (!Dispatcher.HasShutdownStarted)
+                        {
+                            Dispatcher.Invoke(() =>
+                            {
+                                StartStopBtn.IsEnabled = false;
+                                StopMuteWatcher();
+                            });
+                        }
+
+                        if (App.rootHub.running)
+                        {
+                            App.rootHub.Stop(immediateUnplug: true);
+                            await Task.Delay(500);
+                        }
+
+                        if (!Dispatcher.HasShutdownStarted)
+                        {
+                            App.rootHub.Start();
+                        }
+                    }
+                    finally
+                    {
+                        if (!Dispatcher.HasShutdownStarted)
+                        {
+                            Dispatcher.Invoke(() =>
+                            {
+                                StartStopBtn.IsEnabled = true;
+                            });
+                        }
+                        serviceChangeLock.Release();
+                    }
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref resumeRestartPending, 0);
+                }
+            });
+
+            Util.LogAssistBackgroundTask(resumeTask);
         }
 
         private void ChangeHotkeysStatus(bool state)
@@ -1083,6 +1171,16 @@ Suspend support not enabled.", true);
         private void MainDS4Window_Closed(object sender, EventArgs e)
         {
             StopMuteWatcher();
+            if (managementEvWatcher != null)
+            {
+                try
+                {
+                    managementEvWatcher.Stop();
+                    managementEvWatcher.Dispose();
+                }
+                catch { }
+                managementEvWatcher = null;
+            }
             hotkeysTimer.Stop();
             autoProfilesTimer.Stop();
             //autoProfileHolder.Save();
@@ -1127,6 +1225,19 @@ Suspend support not enabled.", true);
             // Handle messages...
             switch (msg)
             {
+                case WM_POWERBROADCAST:
+                {
+                    int powerEvt = wParam.ToInt32();
+                    if (powerEvt == PBT_APMSUSPEND)
+                    {
+                        HandlePowerSuspend("WM_POWERBROADCAST:Suspend");
+                    }
+                    else if (powerEvt == PBT_APMRESUMESUSPEND || powerEvt == PBT_APMRESUMEAUTOMATIC)
+                    {
+                        HandlePowerResume($"WM_POWERBROADCAST:{powerEvt}");
+                    }
+                    break;
+                }
                 case Util.WM_DEVICECHANGE:
                 {
                     if (Global.runHotPlug)
