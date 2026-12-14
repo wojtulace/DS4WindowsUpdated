@@ -180,7 +180,7 @@ namespace DS4Windows.DS4Control
             temp.Type = INPUT_KEYBOARD;
             temp.Data.Keyboard.ExtraInfo = IntPtr.Zero;
             temp.Data.Keyboard.Flags = curflags;
-            temp.Data.Keyboard.Scan = scancode;
+            temp.Data.Keyboard.Scan = (ushort)(scancode & 0xFF);
             //sendInputs[0].Data.Keyboard.Flags = 1;
             //sendInputs[0].Data.Keyboard.Scan = 0;
             temp.Data.Keyboard.Time = 0;
@@ -203,7 +203,7 @@ namespace DS4Windows.DS4Control
             temp.Type = INPUT_KEYBOARD;
             temp.Data.Keyboard.ExtraInfo = IntPtr.Zero;
             temp.Data.Keyboard.Flags = KEYEVENTF_SCANCODE | curflags;
-            temp.Data.Keyboard.Scan = scancode;
+            temp.Data.Keyboard.Scan = (ushort)(scancode & 0xFF);
             temp.Data.Keyboard.Time = 0;
             //temp.Data.Keyboard.Vk = (ushort)key;
             uint result = SendInput(1, tempInput, Marshal.SizeOf(tempInput[0]));
@@ -220,7 +220,7 @@ namespace DS4Windows.DS4Control
             temp.Type = INPUT_KEYBOARD;
             temp.Data.Keyboard.ExtraInfo = IntPtr.Zero;
             temp.Data.Keyboard.Flags = curflags | KEYEVENTF_KEYUP;
-            temp.Data.Keyboard.Scan = scancode;
+            temp.Data.Keyboard.Scan = (ushort)(scancode & 0xFF);
             //sendInputs[0].Data.Keyboard.Flags = KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP;
             //sendInputs[0].Data.Keyboard.Scan = 0;
             temp.Data.Keyboard.Time = 0;
@@ -243,7 +243,7 @@ namespace DS4Windows.DS4Control
             temp.Type = INPUT_KEYBOARD;
             temp.Data.Keyboard.ExtraInfo = IntPtr.Zero;
             temp.Data.Keyboard.Flags = KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP | curflags;
-            temp.Data.Keyboard.Scan = scancode;
+            temp.Data.Keyboard.Scan = (ushort)(scancode & 0xFF);
             temp.Data.Keyboard.Time = 0;
             //sendInputs[0].Data.Keyboard.Vk = MapVirtualKey(key, MAPVK_VK_TO_VSC);
             uint result = SendInput(1, tempInput, Marshal.SizeOf(tempInput[0]));
@@ -298,6 +298,8 @@ namespace DS4Windows.DS4Control
                 case VK_VOLUME_UP:
                 case VK_MEDIA_NEXT_TRACK:
                 case VK_MEDIA_PREV_TRACK:
+                case VK_MEDIA_STOP:
+                case VK_MEDIA_PLAY_PAUSE:
                 case VK_LAUNCH_MEDIA_SELECT:
                 case VK_BROWSER_HOME:
                 case VK_LAUNCH_MAIL:

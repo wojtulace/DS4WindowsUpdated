@@ -1582,45 +1582,11 @@ namespace DS4WinWPF.DS4Forms
 
             if (activeWin && profileSettingsVM.UseControllerReadout)
             {
+                DS4Controls activeCtrl = Program.rootHub.GetActiveInputControl(tempDeviceNum);
                 int index = -1;
-                switch(Program.rootHub.GetActiveInputControl(tempDeviceNum))
+                if (activeCtrl != DS4Controls.None && mappingListVM.ControlIndexMap.TryGetValue(activeCtrl, out int mappedIdx))
                 {
-                    case DS4Controls.None: break;
-                    case DS4Controls.Cross: index = 0; break;
-                    case DS4Controls.Circle: index = 1; break;
-                    case DS4Controls.Square: index = 2; break;
-                    case DS4Controls.Triangle: index = 3; break;
-                    case DS4Controls.Options: index = 4; break;
-                    case DS4Controls.Share: index = 5; break;
-                    case DS4Controls.DpadUp: index = 6; break;
-                    case DS4Controls.DpadDown: index = 7; break;
-                    case DS4Controls.DpadLeft: index = 8; break;
-                    case DS4Controls.DpadRight: index = 9; break;
-                    case DS4Controls.PS: index = 10; break;
-                    case DS4Controls.Mute: index = 11; break;
-                    case DS4Controls.L1: index = 12; break;
-                    case DS4Controls.R1: index = 13; break;
-                    case DS4Controls.L2: index = 14; break;
-                    case DS4Controls.R2: index = 15; break;
-                    case DS4Controls.L3: index = 16; break;
-                    case DS4Controls.R3: index = 17; break;
-                    case DS4Controls.TouchLeft: index = 18; break;
-                    case DS4Controls.TouchRight: index = 19; break;
-                    case DS4Controls.TouchMulti: index = 20; break;
-                    case DS4Controls.TouchUpper: index = 21; break;
-                    case DS4Controls.LYNeg: index = 22; break;
-                    case DS4Controls.LYPos: index = 23; break;
-                    case DS4Controls.LXNeg: index = 24; break;
-                    case DS4Controls.LXPos: index = 25; break;
-                    case DS4Controls.RYNeg: index = 26; break;
-                    case DS4Controls.RYPos: index = 27; break;
-                    case DS4Controls.RXNeg: index = 28; break;
-                    case DS4Controls.RXPos: index = 29; break;
-                    case DS4Controls.FnL: index = 30; break;
-                    case DS4Controls.FnR: index = 31; break;
-                    case DS4Controls.BLP: index = 32; break;
-                    case DS4Controls.BRP: index = 33; break;
-                    default: break;
+                    index = mappedIdx;
                 }
 
                 if (index >= 0)

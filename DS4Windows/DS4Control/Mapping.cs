@@ -3490,9 +3490,22 @@ namespace DS4Windows
             }
 
             bool suppressedByShiftLatch = validCtrlIdx && !isShiftTriggered && shiftLatchedSuppressed[device, ctrlIdx];
+            bool claimedBySpecialActionCombo = validCtrlIdx &&
+                (specialActionConsumedPriority[device, ctrlIdx] > 1 || specialActionLatchedPriority[device, ctrlIdx] > 1);
+            bool isModifierOnlyControl = !isShiftTriggered &&
+                dcs.actionType == DS4ControlSettings.ActionType.Key &&
+                IsKeyboardModifierVk(dcs.action.actionKey);
+            bool suppressedBySpecialAction = claimedBySpecialActionCombo && !isModifierOnlyControl;
             bool usingShiftAction = false;
 
-            if (isShiftTriggered)
+            if (suppressedBySpecialAction)
+            {
+                // Suppress non-modifier Controls binding while a multi-button Special Action combo owns this control
+                controlPressReleaseArmed[device, ctrlIdx, 0] = false;
+                controlPressReleaseArmed[device, ctrlIdx, 1] = false;
+                ResetToDefaultValue(dcs.control, MappedState, outputfieldMapping);
+            }
+            else if (isShiftTriggered)
             {
                 usingShiftAction = true;
                 action = dcs.shiftAction;
@@ -3692,13 +3705,18 @@ namespace DS4Windows
                 else if (actionType == DS4ControlSettings.ActionType.Key)
                 {
                     ushort value = Convert.ToUInt16(action.actionKey);
+                    uint resolvedAlias = actionAlias != 0 ? actionAlias : Global.outputKBMMapping.GetRealEventKey(value);
                     if (GetBoolActionMapping(device, dcs.control, cState, eState, tp, fieldMapping))
                     {
                         SyntheticState.KeyPresses kp;
                         if (!deviceState.keyPresses.TryGetValue(value, out kp))
                         {
                             deviceState.keyPresses[value] = kp = new SyntheticState.KeyPresses();
-                            deviceState.nativeKeyAlias[value] = actionAlias;
+                            deviceState.nativeKeyAlias[value] = resolvedAlias;
+                        }
+                        else if (deviceState.nativeKeyAlias[value] != resolvedAlias)
+                        {
+                            deviceState.nativeKeyAlias[value] = resolvedAlias;
                         }
 
                         if (keyType.HasFlag(DS4KeyType.ScanCode))
@@ -4449,13 +4467,18 @@ namespace DS4Windows
                                     untriggerindex[device] = index;
                                     ushort key;
                                     ushort.TryParse(action.details, out key);
+                                    uint realKey = Global.outputKBMMapping.GetRealEventKey(key);
                                     if (uTriggerCount == 0)
                                     {
                                         SyntheticState.KeyPresses kp;
                                         if (!deviceState[device].keyPresses.TryGetValue(key, out kp))
                                         {
                                             deviceState[device].keyPresses[key] = kp = new SyntheticState.KeyPresses();
-                                            deviceState[device].nativeKeyAlias[key] = (ushort)Global.outputKBMMapping.GetRealEventKey(key);
+                                            deviceState[device].nativeKeyAlias[key] = realKey;
+                                        }
+                                        else if (deviceState[device].nativeKeyAlias[key] != realKey)
+                                        {
+                                            deviceState[device].nativeKeyAlias[key] = realKey;
                                         }
 
                                         if (action.keyType.HasFlag(DS4KeyType.ScanCode))
@@ -4466,9 +4489,9 @@ namespace DS4Windows
                                         kp.current.repeatCount++;
                                     }
                                     else if (action.keyType.HasFlag(DS4KeyType.ScanCode))
-                                        outputKBMHandler.PerformKeyPressAlt(key);
+                                        outputKBMHandler.PerformKeyPressAlt(realKey);
                                     else
-                                        outputKBMHandler.PerformKeyPress(key);
+                                        outputKBMHandler.PerformKeyPress(realKey);
                                 }
                             }
                             else if (action.typeID == SpecialAction.ActionTypeId.DisconnectBT)
@@ -4616,10 +4639,11 @@ namespace DS4Windows
                                     untriggerindex[device] = -1;
                                     ushort key;
                                     ushort.TryParse(action.details, out key);
+                                    uint realKey = Global.outputKBMMapping.GetRealEventKey(key);
                                     if (action.keyType.HasFlag(DS4KeyType.ScanCode))
-                                        outputKBMHandler.PerformKeyReleaseAlt(key);
+                                        outputKBMHandler.PerformKeyReleaseAlt(realKey);
                                     else
-                                        outputKBMHandler.PerformKeyRelease(key);
+                                        outputKBMHandler.PerformKeyRelease(realKey);
                                 }
                             }
                             else if (action.typeID == SpecialAction.ActionTypeId.XboxGameDVR || action.typeID == SpecialAction.ActionTypeId.MultiAction)
@@ -4901,6 +4925,15 @@ namespace DS4Windows
                     }
                 }
             }
+        }
+
+        private static bool IsKeyboardModifierVk(int vk)
+        {
+            return vk == 0x10 || vk == 0x11 || vk == 0x12 || // VK_SHIFT, VK_CONTROL, VK_MENU
+                   vk == 0xA0 || vk == 0xA1 ||               // VK_LSHIFT, VK_RSHIFT
+                   vk == 0xA2 || vk == 0xA3 ||               // VK_LCONTROL, VK_RCONTROL
+                   vk == 0xA4 || vk == 0xA5 ||               // VK_LMENU, VK_RMENU
+                   vk == 0x5B || vk == 0x5C;                 // VK_LWIN, VK_RWIN
         }
 
         private static bool IsAltTabMacro(int[] macroArr)
