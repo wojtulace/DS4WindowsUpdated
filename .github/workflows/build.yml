@@ -4,6 +4,10 @@ on:
   workflow_dispatch:
   push:
     branches: [ "master" ]
+    tags: [ "v*" ]
+
+permissions:
+  contents: write
 
 jobs:
   build-x64:
@@ -27,7 +31,11 @@ jobs:
     - name: Set version env vars
       run: |
         SHORT_VERSION="3.9.9"
-        VERSION="3.9.9-custom.${GITHUB_RUN_NUMBER}"
+        if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+          VERSION="${GITHUB_REF_NAME#v}"
+        else
+          VERSION="3.9.9-custom.${GITHUB_RUN_NUMBER}"
+        fi
         echo "VERSION=$VERSION" >> $GITHUB_ENV
         echo "SHORT_VERSION=$SHORT_VERSION" >> $GITHUB_ENV
       shell: bash
@@ -43,3 +51,11 @@ jobs:
       with:
         name: DS4Windows_${{ env.VERSION }}_x64
         path: .\bin\x64\Release\DS4Windows_${{ env.VERSION }}_x64.zip
+
+    - name: Publish GitHub Release
+      if: startsWith(github.ref, 'refs/tags/v')
+      uses: softprops/action-gh-release@v2
+      with:
+        name: DS4Windows ${{ github.ref_name }}
+        body_path: FORK_CHANGELOG.md
+        files: .\bin\x64\Release\DS4Windows_${{ env.VERSION }}_x64.zip

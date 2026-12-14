@@ -2279,7 +2279,7 @@
                                           Content="Enable Audio Haptics for this profile"
                                           IsChecked="{Binding AudioHapticsEnabled}"
                                           Margin="0,2,0,6" />
-                                <TextBlock Text="Note: Designed for Raspberry Pi Pico with DS5 Bridge firmware (or DualSense connected via USB with 4-channel USB Audio). Does NOT work over standard Windows Bluetooth. Captures selected Windows playback audio via WASAPI loopback and drives DualSense haptic channels 3–4; automatically stops when DS4Windows pauses for native DualSense games."
+                                <TextBlock Text="Note: Designed for Raspberry Pi Pico with DS5 Bridge firmware (or DualSense connected via USB with 4-channel USB Audio). Does NOT work over standard Windows Bluetooth."
                                            TextWrapping="Wrap"
                                            Opacity="0.8"
                                            Margin="0,0,0,8" />

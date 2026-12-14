@@ -2252,6 +2252,7 @@ namespace DS4Windows
                 dualsense.UseRumble = false;
                 dualsense.UseAccurateRumble = false;
                 dualsense.setRumble(0, 0);
+                dualsense.ForceOutputDirty();
                 return;
             }
 

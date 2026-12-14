@@ -175,6 +175,7 @@ namespace DS4Windows.InputDevices
         private uint deltaTimeCurrent = 0;
         private bool outputDirty = false;
         private bool failedWriteRetryPending = false;
+        private bool releaseRumbleOwnershipPending = false;
         private Stopwatch failedWriteRetrySw = new Stopwatch();
         private DS4HapticState previousHapticState = new DS4HapticState();
         private byte[] outputBTCrc32Head = new byte[] { 0xA2 };
@@ -945,9 +946,15 @@ namespace DS4Windows.InputDevices
                         bool writeOk = WriteReport();
                         if (writeOk)
                         {
+                            bool releasedRumble = releaseRumbleOwnershipPending &&
+                                !currentHap.IsRumbleSet() && !previousHapticState.IsRumbleSet();
                             currentHap.dirty = false;
                             previousHapticState = currentHap;
                             failedWriteRetryPending = false;
+                            if (releasedRumble)
+                            {
+                                releaseRumbleOwnershipPending = false;
+                            }
                         }
                         else
                         {
@@ -1067,6 +1074,16 @@ namespace DS4Windows.InputDevices
 
             bool change = false;
             bool rumbleSet = currentHap.IsRumbleSet();
+            bool prevRumbleSet = previousHapticState.IsRumbleSet();
+            // Only assert classic rumble flags when motors are active or stopping (non-zero -> 0).
+            // Keeping those flags clear while idle leaves DualSense voice-coil actuators open
+            // for 4-channel USB Audio Haptics (DS5 Bridge / USB Audio) in Mix mode and Test Haptics.
+            bool sendClassicRumbleFlags = useRumble && (rumbleSet || prevRumbleSet);
+            bool sendAccurateRumbleFlag = useAccurateRumble && (rumbleSet || prevRumbleSet);
+            if (prevRumbleSet && !rumbleSet && useRumble)
+            {
+                releaseRumbleOwnershipPending = true;
+            }
 
             if (conType == ConnectionType.USB)
             {
@@ -1079,7 +1096,7 @@ namespace DS4Windows.InputDevices
                 // 0x20 Enable internal speaker (even while headset is connected)
                 // 0x40 Enable modification of microphone volume
                 // 0x80 Enable internal mic (even while headset is connected)
-                outputReport[1] = useRumble ? (byte)0x0F : (byte)0x0C; // 0x02 | 0x01 | 0x04 | 0x08;
+                outputReport[1] = sendClassicRumbleFlags ? (byte)0x0F : (byte)0x0C; // 0x02 | 0x01 | 0x04 | 0x08;
 
                 // 0x01 Toggling microphone LED, 0x02 Toggling Audio/Mic Mute
                 // 0x04 Toggling LED strips on the sides of the Touchpad, 0x08 Turn off all LED lights
@@ -1087,12 +1104,17 @@ namespace DS4Windows.InputDevices
                 // 0x40 Adjust overall motor/effect power, 0x80 ???
                 outputReport[2] = 0x55; // 0x04 | 0x01 | 0x10 | 0x40
 
-                if (useRumble || useAccurateRumble)
+                if (sendClassicRumbleFlags || sendAccurateRumbleFlag)
                 {
                     // Right? High Freq Motor
                     outputReport[3] = currentHap.rumbleState.RumbleMotorStrengthRightLightFast;
                     // Left? Low Freq Motor
                     outputReport[4] = currentHap.rumbleState.RumbleMotorStrengthLeftHeavySlow;
+                }
+                else
+                {
+                    outputReport[3] = 0;
+                    outputReport[4] = 0;
                 }
 
                 /*
@@ -1152,7 +1174,7 @@ namespace DS4Windows.InputDevices
                 // 0x01 Enabled LED brightness (value in index 43)
                 // 0x02 Uninterruptable blue LED pulse (action in index 42)
                 // 0x04 Enable improved rumble emulation (Requires 2.24 firmware or newer)
-                outputReport[39] = useAccurateRumble ? (byte)0x06 : (byte)0x02;
+                outputReport[39] = sendAccurateRumbleFlag ? (byte)0x06 : (byte)0x02;
 
                 // 0x01 Slowly (2s?) fade to blue (scheduled to when the regular LED settings are active)
                 // 0x02 Slowly (2s?) fade out (scheduled after fade-in completion) with eventual switch back to configured LED color; only a fade-out can cancel the pulse (neither index 2, 0x08, nor turning this off will cancel it!)
@@ -1168,7 +1190,8 @@ namespace DS4Windows.InputDevices
                 outputReport[46] = currentHap.lightbarState.LightBarColor.green;
                 outputReport[47] = currentHap.lightbarState.LightBarColor.blue;
 
-                bool stateChanged = currentHap.dirty || !previousHapticState.Equals(currentHap);
+                bool stateChanged = currentHap.dirty || !previousHapticState.Equals(currentHap) ||
+                    (!rumbleSet && !prevRumbleSet && releaseRumbleOwnershipPending);
                 if (stateChanged && (!failedWriteRetryPending || failedWriteRetrySw.ElapsedMilliseconds >= 100L))
                 {
                     change = true;
@@ -1217,7 +1240,7 @@ namespace DS4Windows.InputDevices
                 // 0x20 Enable internal speaker (even while headset is connected)
                 // 0x40 Enable modification of microphone volume
                 // 0x80 Enable internal mic (even while headset is connected)
-                outputReport[2] = useRumble ? (byte)0x0F : (byte)0x0C; // 0x02 | 0x01 | 0x04 | 0x08;
+                outputReport[2] = sendClassicRumbleFlags ? (byte)0x0F : (byte)0x0C; // 0x02 | 0x01 | 0x04 | 0x08;
 
                 // 0x01 Toggling microphone LED, 0x02 Toggling Audio/Mic Mute
                 // 0x04 Toggling LED strips on the sides of the Touchpad, 0x08 Turn off all LED lights
@@ -1290,7 +1313,7 @@ namespace DS4Windows.InputDevices
                 // 0x01 Enabled LED brightness (value in index 43)
                 // 0x02 Uninterruptable blue LED pulse (action in index 42)
                 // 0x04 Enable improved rumble emulation (Requires 2.24 firmware or newer)
-                outputReport[40] = useAccurateRumble ? (byte)0x06 : (byte)0x02; 
+                outputReport[40] = sendAccurateRumbleFlag ? (byte)0x06 : (byte)0x02; 
 
                 // 0x01 Slowly (2s?) fade to blue (scheduled to when the regular LED settings are active)
                 // 0x02 Slowly (2s?) fade out (scheduled after fade-in completion) with eventual switch back to configured LED color; only a fade-out can cancel the pulse (neither index 2, 0x08, nor turning this off will cancel it!)
@@ -1306,7 +1329,8 @@ namespace DS4Windows.InputDevices
                 outputReport[47] = currentHap.lightbarState.LightBarColor.green;
                 outputReport[48] = currentHap.lightbarState.LightBarColor.blue;
 
-                bool stateChanged = currentHap.dirty || !previousHapticState.Equals(currentHap);
+                bool stateChanged = currentHap.dirty || !previousHapticState.Equals(currentHap) ||
+                    (!rumbleSet && !prevRumbleSet && releaseRumbleOwnershipPending);
                 change = stateChanged && (!failedWriteRetryPending || failedWriteRetrySw.ElapsedMilliseconds >= 100L);
 
                 // Need to calculate and populate CRC32 data so controller will accept the report

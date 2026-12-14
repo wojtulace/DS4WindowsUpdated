@@ -331,13 +331,22 @@ namespace DS4Windows.DS4Control
 
                     outputBuffer = new BufferedWaveProvider(targetFmt)
                     {
-                        BufferDuration = TimeSpan.FromMilliseconds(80),
+                        BufferDuration = TimeSpan.FromMilliseconds(40),
                         DiscardOnBufferOverflow = true,
                         ReadFully = true
                     };
 
-                    output = new WasapiOut(target, AudioClientShareMode.Shared, false, 20);
-                    output.Init(outputBuffer);
+                    try
+                    {
+                        output = new WasapiOut(target, AudioClientShareMode.Shared, true, 10);
+                        output.Init(outputBuffer);
+                    }
+                    catch
+                    {
+                        try { output?.Dispose(); } catch { }
+                        output = new WasapiOut(target, AudioClientShareMode.Shared, false, 15);
+                        output.Init(outputBuffer);
+                    }
                     output.PlaybackStopped += OnStreamStoppedUnexpectedly;
                     output.Play();
 
@@ -555,6 +564,13 @@ namespace DS4Windows.DS4Control
         private void FlushScratch(BufferedWaveProvider provider)
         {
             if (scratchLength <= 0) return;
+
+            // Prevent clock-drift queue buildup so audio haptics stay tightly synced (~10-15 ms).
+            if (provider.BufferedDuration.TotalMilliseconds > 22.0)
+            {
+                provider.ClearBuffer();
+            }
+
             provider.AddSamples(scratchBuffer, 0, scratchLength);
             scratchLength = 0;
         }

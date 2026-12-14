@@ -1,4 +1,13 @@
-# DISCONTINUATION
+# DS4Windows (Custom Windows 11 + DualSense / DS5 Bridge Fork)
+
+This is a custom fork of [`schmaldeo/DS4Windows`](https://github.com/schmaldeo/DS4Windows) v3.9.9 (.NET 8, x64) with fixes for **Windows 11**, **DualSense**, **FakerInput**, and built-in **Audio-Reactive Haptics** for Raspberry Pi Pico (**DS5 Bridge**).
+
+- **Full list of changes:** see [FORK_CHANGELOG.md](FORK_CHANGELOG.md)
+- **Downloads:** check the [Releases](../../releases) page for pre-built `x64` zip packages (built via GitHub Actions).
+
+---
+
+# DISCONTINUATION (Upstream Notice)
 
 **I'm sad to announce that I will be discontinuing any further work on this project.**
 
