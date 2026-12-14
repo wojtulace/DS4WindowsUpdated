@@ -50,6 +50,7 @@ namespace DS4WinWPF
         public int AutoProfileDebugLogLevel { get => autoProfileDebugLogLevel; set => autoProfileDebugLogLevel = value; }
         public bool Running { get => running; set => running = value; }
         public uint LastTurnOffProcessId { get; private set; }
+        public TurnOffAltTabButton LastTurnOffAltTabButton { get; private set; } = TurnOffAltTabButton.Mute;
 
         public delegate void ChangeServiceHandler(AutoProfileChecker sender, bool state);
         public event ChangeServiceHandler RequestServiceChange;
@@ -184,6 +185,7 @@ namespace DS4WinWPF
                     {
                         turnOffTemp = true;
                         LastTurnOffProcessId = prevForegroundProcessID;
+                        LastTurnOffAltTabButton = matchedProfileEntity.TurnOffAltTabButton;
                         if (App.rootHub.running)
                         {
                             if (autoProfileDebugLogLevel > 0)

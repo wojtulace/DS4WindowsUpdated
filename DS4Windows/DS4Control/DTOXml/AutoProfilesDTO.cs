@@ -47,6 +47,7 @@ namespace DS4WinWPF.DS4Control.DTOXml
                     Controller2 = entity.ProfileNames[1],
                     Controller3 = entity.ProfileNames[2],
                     TurnOff = entity.Turnoff,
+                    AltTabButton = entity.TurnOffAltTabButton.ToString(),
                 };
 
                 if (ControlService.USING_MAX_CONTROLLERS)
@@ -83,6 +84,15 @@ namespace DS4WinWPF.DS4Control.DTOXml
                 }
 
                 autoprof.Turnoff = serializier.TurnOff;
+                if (!string.IsNullOrWhiteSpace(serializier.AltTabButton) &&
+                    Enum.TryParse<TurnOffAltTabButton>(serializier.AltTabButton, true, out TurnOffAltTabButton parsedBtn))
+                {
+                    autoprof.TurnOffAltTabButton = parsedBtn;
+                }
+                else
+                {
+                    autoprof.TurnOffAltTabButton = TurnOffAltTabButton.Mute;
+                }
                 destination.AutoProfileColl.Add(autoprof);
             }
         }
@@ -181,6 +191,12 @@ namespace DS4WinWPF.DS4Control.DTOXml
         {
             get; set;
         }
+
+        [XmlElement("AltTabButton")]
+        public string AltTabButton
+        {
+            get; set;
+        } = TurnOffAltTabButton.Mute.ToString();
 
         public AutoProfileEntrySerializer()
         {

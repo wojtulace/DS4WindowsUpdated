@@ -952,7 +952,7 @@ Suspend support not enabled.", true);
                 {
                     if (!desiredRunning.Value && fromAutoProfile)
                     {
-                        StartMuteWatcher(autoprofileChecker.LastTurnOffProcessId);
+                        StartMuteWatcher(autoprofileChecker.LastTurnOffProcessId, autoprofileChecker.LastTurnOffAltTabButton);
                     }
                     else if (desiredRunning.Value)
                     {
@@ -983,7 +983,7 @@ Suspend support not enabled.", true);
 
                 if (!willStart && fromAutoProfile)
                 {
-                    StartMuteWatcher(autoprofileChecker.LastTurnOffProcessId);
+                    StartMuteWatcher(autoprofileChecker.LastTurnOffProcessId, autoprofileChecker.LastTurnOffAltTabButton);
                 }
             }
             finally
@@ -993,10 +993,16 @@ Suspend support not enabled.", true);
             }
         }
 
-        private void StartMuteWatcher(uint gamePid)
+        private void StartMuteWatcher(uint gamePid, TurnOffAltTabButton triggerButton)
         {
+            if (triggerButton == TurnOffAltTabButton.None)
+            {
+                StopMuteWatcher();
+                return;
+            }
+
             muteRawInputWatcher ??= new MuteRawInputWatcher();
-            muteRawInputWatcher.Start(gamePid, () =>
+            muteRawInputWatcher.Start(gamePid, triggerButton, () =>
             {
                 Task.Run(() => autoprofileChecker?.ForceResumeIfTurnedOff());
             });

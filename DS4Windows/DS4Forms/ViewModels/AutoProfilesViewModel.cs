@@ -236,6 +236,7 @@ namespace DS4WinWPF.DS4Forms.ViewModels
             {
                 AutoProfileEntity tempEntry = new AutoProfileEntity(item.Path, item.Title);
                 tempEntry.Turnoff = item.Turnoff;
+                tempEntry.TurnOffAltTabButton = (TurnOffAltTabButton)item.TurnOffAltTabButtonIndex;
                 int tempindex = item.SelectedIndexCon1;
                 tempEntry.ProfileNames[0] = tempindex > 0 ? profileList.ProfileListCol[tempindex - 1].Name :
                     AutoProfileEntity.NONE_STRING;
@@ -448,6 +449,7 @@ namespace DS4WinWPF.DS4Forms.ViewModels
         private AutoProfileEntity matchedAutoProfile;
         private ImageSource exeicon;
         private bool turnoff;
+        private TurnOffAltTabButton turnOffAltTabButton = TurnOffAltTabButton.Mute;
 
         public string Path { get => path;
             set
@@ -521,6 +523,32 @@ namespace DS4WinWPF.DS4Forms.ViewModels
             }
         }
         public event EventHandler TurnoffChanged;
+
+        public int TurnOffAltTabButtonIndex
+        {
+            get
+            {
+                TurnOffAltTabButton result = turnOffAltTabButton;
+                if (matchedAutoProfile != null)
+                {
+                    result = matchedAutoProfile.TurnOffAltTabButton;
+                }
+
+                return (int)result;
+            }
+            set
+            {
+                int clamped = Math.Clamp(value, 0, (int)TurnOffAltTabButton.L3R3);
+                turnOffAltTabButton = (TurnOffAltTabButton)clamped;
+                if (matchedAutoProfile != null)
+                {
+                    matchedAutoProfile.TurnOffAltTabButton = turnOffAltTabButton;
+                }
+
+                TurnOffAltTabButtonIndexChanged?.Invoke(this, EventArgs.Empty);
+            }
+        }
+        public event EventHandler TurnOffAltTabButtonIndexChanged;
 
         public bool Exists
         {
@@ -640,6 +668,7 @@ namespace DS4WinWPF.DS4Forms.ViewModels
                 title = autoProfileEntity.Title;
                 title_lowercase = title.ToLower();
                 turnoff = autoProfileEntity.Turnoff;
+                turnOffAltTabButton = autoProfileEntity.TurnOffAltTabButton;
             }
 
             if (File.Exists(path))

@@ -63,6 +63,7 @@ namespace DS4WinWPF.DS4Control
         private HwndSource hwndSource;
         private bool isRunning;
         private uint targetGamePid;
+        private TurnOffAltTabButton activeTriggerButton = TurnOffAltTabButton.Mute;
         private Action onMuteSwitchCompleted;
         private byte[] rawDataBuffer = new byte[256];
         private readonly Dictionary<IntPtr, bool> dualSenseDeviceCache = new Dictionary<IntPtr, bool>();
@@ -78,16 +79,29 @@ namespace DS4WinWPF.DS4Control
         /// <summary>
         /// Must be called on the WPF UI thread.
         /// </summary>
-        public void Start(uint gamePid, Action onSwitchCompleted)
+        public void Start(uint gamePid, TurnOffAltTabButton triggerButton, Action onSwitchCompleted)
         {
+            if (triggerButton == TurnOffAltTabButton.None)
+            {
+                Stop();
+                return;
+            }
+
             if (isRunning)
             {
                 targetGamePid = gamePid;
+                if (activeTriggerButton != triggerButton)
+                {
+                    activeTriggerButton = triggerButton;
+                    prevMutePressed = false;
+                    seenReleased = false;
+                }
                 onMuteSwitchCompleted = onSwitchCompleted;
                 return;
             }
 
             targetGamePid = gamePid;
+            activeTriggerButton = triggerButton;
             onMuteSwitchCompleted = onSwitchCompleted;
             dualSenseDeviceCache.Clear();
             prevMutePressed = false;
@@ -264,32 +278,41 @@ namespace DS4WinWPF.DS4Control
             {
                 int reportStart = dataOffset + (r * dwSizeHid);
                 byte reportId = rawDataBuffer[reportStart];
-                bool? muteState = null;
+                int reportOffset;
 
                 if (reportId == 0x01 && dwSizeHid > 10)
                 {
-                    // DualSense USB (and DS5 Bridge USB) report 0x01: byte 10 bit 0x04 is Mute
-                    muteState = (rawDataBuffer[reportStart + 10] & 0x04) != 0;
+                    // DualSense USB (and DS5 Bridge USB) report 0x01
+                    reportOffset = 0;
                 }
                 else if (reportId == 0x31 && dwSizeHid > 11)
                 {
-                    // DualSense Bluetooth full report 0x31: byte 11 bit 0x04 is Mute
-                    muteState = (rawDataBuffer[reportStart + 11] & 0x04) != 0;
+                    // DualSense Bluetooth full report 0x31
+                    reportOffset = 1;
                 }
-
-                if (!muteState.HasValue)
+                else
                 {
                     continue;
                 }
 
-                bool muteNow = muteState.Value;
-                if (!muteNow)
+                byte btn9 = rawDataBuffer[reportStart + 9 + reportOffset];
+                byte btn10 = rawDataBuffer[reportStart + 10 + reportOffset];
+                bool triggerNow = activeTriggerButton switch
+                {
+                    TurnOffAltTabButton.Mute => (btn10 & 0x04) != 0,
+                    TurnOffAltTabButton.PS => (btn10 & 0x01) != 0,
+                    TurnOffAltTabButton.TouchpadClick => (btn10 & 0x02) != 0,
+                    TurnOffAltTabButton.L3R3 => (btn9 & 0xC0) == 0xC0,
+                    _ => false
+                };
+
+                if (!triggerNow)
                 {
                     seenReleased = true;
                 }
 
-                bool risingEdge = muteNow && !prevMutePressed;
-                prevMutePressed = muteNow;
+                bool risingEdge = triggerNow && !prevMutePressed;
+                prevMutePressed = triggerNow;
 
                 if (risingEdge && seenReleased)
                 {

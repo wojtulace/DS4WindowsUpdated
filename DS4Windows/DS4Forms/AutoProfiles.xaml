@@ -205,8 +205,23 @@
                             </ComboBox>
                         </Grid>
 
-                    <CheckBox Content="{lex:Loc TurnOffDS4WindowsTemporarily}" Margin="{StaticResource spaceMargin}"
-                          IsChecked="{Binding Turnoff}" />
+                    <StackPanel Orientation="Horizontal" Margin="{StaticResource spaceMargin}">
+                        <CheckBox Content="{lex:Loc TurnOffDS4WindowsTemporarily}" VerticalAlignment="Center"
+                              IsChecked="{Binding Turnoff}" />
+                        <Label Content="Alt+Tab:" VerticalAlignment="Center" Margin="12,0,0,0" IsEnabled="{Binding Turnoff}" />
+                        <ComboBox SelectedIndex="{Binding TurnOffAltTabButtonIndex, FallbackValue=0}"
+                                  IsEnabled="{Binding Turnoff}"
+                                  MinWidth="115"
+                                  VerticalAlignment="Center"
+                                  Margin="4,0,0,0"
+                                  ToolTip="DualSense button that triggers Alt+Tab and resumes DS4Windows while paused for this game.">
+                            <ComboBoxItem Content="Mute" />
+                            <ComboBoxItem Content="(None)" />
+                            <ComboBoxItem Content="PS Button" />
+                            <ComboBoxItem Content="Touchpad Click" />
+                            <ComboBoxItem Content="L3 + R3" />
+                        </ComboBox>
+                    </StackPanel>
                         <TextBox Text="{Binding Path}" Margin="{StaticResource spaceMargin}" ToolTip="{lex:Loc AutoProfPathTip}"/>
 
                         <Grid>

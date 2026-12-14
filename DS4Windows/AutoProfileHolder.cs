@@ -31,6 +31,15 @@ using DS4WinWPF.DS4Control.DTOXml;
 
 namespace DS4WinWPF
 {
+    public enum TurnOffAltTabButton
+    {
+        Mute = 0,
+        None = 1,
+        PS = 2,
+        TouchpadClick = 3,
+        L3R3 = 4
+    }
+
     public class AutoProfileHolder
     {
         private object _colLockobj = new object();
@@ -138,6 +147,7 @@ namespace DS4WinWPF
         public string Path { get => path; set => SetSearchPath(value); }
         public string Title { get => title; set => SetSearchTitle(value); }
         public bool Turnoff { get => turnoff; set => turnoff = value; }
+        public TurnOffAltTabButton TurnOffAltTabButton { get; set; } = TurnOffAltTabButton.Mute;
         public string[] ProfileNames { get => profileNames; set => profileNames = value; }
 
         public AutoProfileEntity(string pathStr, string titleStr)
