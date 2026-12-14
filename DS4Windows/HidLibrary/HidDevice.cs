@@ -78,10 +78,10 @@ namespace DS4Windows
 
         public void OpenDevice(bool exclusive)
         {
-            if (IsOpen) return;
+            if (IsOpen && SafeReadHandle != null && !SafeReadHandle.IsInvalid && !SafeReadHandle.IsClosed) return;
             try
             {
-                if (SafeReadHandle == null || SafeReadHandle.IsInvalid)
+                if (SafeReadHandle == null || SafeReadHandle.IsInvalid || SafeReadHandle.IsClosed)
                     SafeReadHandle = OpenHandle(_devicePath, exclusive, enumerate: false);
             }
             catch (Exception exception)
@@ -96,9 +96,27 @@ namespace DS4Windows
 
         public void CloseDevice()
         {
-            if (!IsOpen) return;
+            if (!IsOpen && (SafeReadHandle == null || SafeReadHandle.IsClosed)) return;
 
             IsOpen = false;
+            IsExclusive = false;
+
+            SafeFileHandle handle = SafeReadHandle;
+            SafeReadHandle = null;
+            if (handle != null && !handle.IsInvalid && !handle.IsClosed)
+            {
+                try
+                {
+                    NativeMethods.CancelIoEx(handle.DangerousGetHandle(), IntPtr.Zero);
+                }
+                catch { }
+
+                try
+                {
+                    handle.Close();
+                }
+                catch { }
+            }
         }
 
         public void Dispose()
@@ -109,8 +127,15 @@ namespace DS4Windows
 
         public void CancelIO()
         {
-            if (IsOpen)
-                NativeMethods.CancelIoEx(SafeReadHandle.DangerousGetHandle(), IntPtr.Zero);
+            SafeFileHandle handle = SafeReadHandle;
+            if (handle != null && !handle.IsInvalid && !handle.IsClosed)
+            {
+                try
+                {
+                    NativeMethods.CancelIoEx(handle.DangerousGetHandle(), IntPtr.Zero);
+                }
+                catch { }
+            }
         }
 
         [Obsolete("Unused.")]
@@ -124,9 +149,10 @@ namespace DS4Windows
         public bool WriteFeatureReport(byte[] data)
         {
             bool result = false;
-            if (IsOpen && SafeReadHandle != null)
+            SafeFileHandle handle = SafeReadHandle;
+            if (IsOpen && handle != null && !handle.IsInvalid && !handle.IsClosed)
             {
-                result = NativeMethods.HidD_SetFeature(SafeReadHandle, data, data.Length);
+                result = NativeMethods.HidD_SetFeature(handle, data, data.Length);
             }
 
             return result;
@@ -165,18 +191,21 @@ namespace DS4Windows
 
         public unsafe ReadStatus ReadFile(Span<byte> inputBuffer, uint timeout = uint.MaxValue)
         {
-            SafeReadHandle ??= OpenHandle(_devicePath, true, false);
+            if (!IsOpen) return ReadStatus.NotConnected;
+            SafeFileHandle handle = SafeReadHandle;
+            if (handle == null || handle.IsInvalid || handle.IsClosed)
+                return ReadStatus.NotConnected;
 
             using AutoResetEvent wait = new(false);
 
             var ov = new NativeOverlapped { EventHandle = wait.SafeWaitHandle.DangerousGetHandle() };
 
-            if (PInvoke.ReadFile(SafeReadHandle, inputBuffer, null, &ov))
+            if (PInvoke.ReadFile(handle, inputBuffer, null, &ov))
                 return ReadStatus.Success;
 
             if (Marshal.GetLastWin32Error() != (uint)WIN32_ERROR.ERROR_IO_PENDING) return ReadStatus.ReadError;
 
-            if (!PInvoke.GetOverlappedResultEx(SafeReadHandle, ov, out _, timeout, true))
+            if (!PInvoke.GetOverlappedResultEx(handle, ov, out _, timeout, true))
                 return ReadStatus.ReadError;
 
             return ReadStatus.Success;
@@ -184,26 +213,37 @@ namespace DS4Windows
 
         public bool WriteOutputReportViaControl(byte[] outputBuffer)
         {
-            SafeReadHandle ??= OpenHandle(_devicePath, true, enumerate: false);
+            if (!IsOpen) return false;
+            SafeFileHandle handle = SafeReadHandle;
+            if (handle == null || handle.IsInvalid || handle.IsClosed)
+                return false;
 
-            return NativeMethods.HidD_SetOutputReport(SafeReadHandle, outputBuffer, outputBuffer.Length);
+            return NativeMethods.HidD_SetOutputReport(handle, outputBuffer, outputBuffer.Length);
         }
 
         public unsafe bool WriteOutputReportViaInterrupt(byte[] outputBuffer, int timeout)
         {
-                SafeReadHandle ??= OpenHandle(_devicePath, true, false);
-                using AutoResetEvent wait = new(false);
-                var ov = new NativeOverlapped { EventHandle = wait.SafeWaitHandle.DangerousGetHandle() };
+            if (!IsOpen) return false;
+            SafeFileHandle handle = SafeReadHandle;
+            if (handle == null || handle.IsInvalid || handle.IsClosed)
+                return false;
 
-                if (PInvoke.WriteFile(SafeReadHandle, outputBuffer, null, &ov))
-                    return true;
+            using AutoResetEvent wait = new(false);
+            var ov = new NativeOverlapped { EventHandle = wait.SafeWaitHandle.DangerousGetHandle() };
 
-                if (Marshal.GetLastWin32Error() != (uint)WIN32_ERROR.ERROR_IO_PENDING) return false;
-
-                if (!PInvoke.GetOverlappedResult(SafeReadHandle, ov, out _, true))
-                    return false;
-
+            if (PInvoke.WriteFile(handle, outputBuffer, null, &ov))
                 return true;
+
+            if (Marshal.GetLastWin32Error() != (uint)WIN32_ERROR.ERROR_IO_PENDING) return false;
+
+            uint waitMs = timeout > 0 ? (uint)timeout : 1000u;
+            if (!PInvoke.GetOverlappedResultEx(handle, ov, out _, waitMs, true))
+            {
+                try { NativeMethods.CancelIoEx(handle.DangerousGetHandle(), IntPtr.Zero); } catch { }
+                return false;
+            }
+
+            return true;
         }
 
         private SafeFileHandle OpenHandle(string devicePathName, bool isExclusive, bool enumerate)
@@ -225,7 +265,11 @@ namespace DS4Windows
 
         public bool readFeatureData(byte[] inputBuffer)
         {
-            return NativeMethods.HidD_GetFeature(SafeReadHandle.DangerousGetHandle(), inputBuffer, inputBuffer.Length);
+            SafeFileHandle handle = SafeReadHandle;
+            if (handle == null || handle.IsInvalid || handle.IsClosed)
+                return false;
+
+            return NativeMethods.HidD_GetFeature(handle.DangerousGetHandle(), inputBuffer, inputBuffer.Length);
         }
 
         public void resetSerial()

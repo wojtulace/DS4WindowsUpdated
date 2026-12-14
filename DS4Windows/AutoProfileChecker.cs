@@ -45,9 +45,11 @@ namespace DS4WinWPF
         private bool turnOffTemp;
         private AutoProfileEntity tempAutoProfile;
         private bool running;
+        private readonly object processLock = new object();
 
         public int AutoProfileDebugLogLevel { get => autoProfileDebugLogLevel; set => autoProfileDebugLogLevel = value; }
         public bool Running { get => running; set => running = value; }
+        public uint LastTurnOffProcessId { get; private set; }
 
         public delegate void ChangeServiceHandler(AutoProfileChecker sender, bool state);
         public event ChangeServiceHandler RequestServiceChange;
@@ -58,6 +60,44 @@ namespace DS4WinWPF
         }
 
         public void Process()
+        {
+            lock (processLock)
+            {
+                ProcessInternal();
+            }
+        }
+
+        public void ForceResumeIfTurnedOff()
+        {
+            lock (processLock)
+            {
+                if (!turnOffTemp) return;
+
+                // Re-check current foreground window first; if focus actually left the TurnOff app (or went to desktop/none), resume DS4Windows immediately
+                prevForegroundWnd = IntPtr.Zero;
+                ProcessInternal();
+
+                if (turnOffTemp && !App.rootHub.running)
+                {
+                    IntPtr fg = GetForegroundWindow();
+                    uint fgPid = 0;
+                    if (fg != IntPtr.Zero)
+                    {
+                        GetWindowThreadProcessId(fg, out fgPid);
+                    }
+
+                    if (fg == IntPtr.Zero || (LastTurnOffProcessId != 0 && fgPid != LastTurnOffProcessId))
+                    {
+                        turnOffTemp = false;
+                        LastTurnOffProcessId = 0;
+                        tempAutoProfile = null;
+                        SetAndWaitServiceStatus(true);
+                    }
+                }
+            }
+        }
+
+        private void ProcessInternal()
         {
             string topProcessName, topWindowTitle;
             bool turnOffDS4WinApp = false;
@@ -91,6 +131,7 @@ namespace DS4WinWPF
                         // DS4Win was temporarily turned off by another auto-profile rule. Turn DS4Win on before trying to load a new profile because otherwise the new profile won't do anything.
                         // Force load the profile when DS4Win service afer waking up DS4Win service to make sure that the new profile will be active.
                         turnOffTemp = false;
+                        LastTurnOffProcessId = 0;
                         SetAndWaitServiceStatus(true);
                         forceLoadProfile = true;
                     }
@@ -142,6 +183,7 @@ namespace DS4WinWPF
                     if (turnOffDS4WinApp)
                     {
                         turnOffTemp = true;
+                        LastTurnOffProcessId = prevForegroundProcessID;
                         if (App.rootHub.running)
                         {
                             if (autoProfileDebugLogLevel > 0)
@@ -155,13 +197,14 @@ namespace DS4WinWPF
                 }
                 else if (tempAutoProfile != null)
                 {
-                    if (turnOffTemp && DS4Windows.Global.AutoProfileRevertDefaultProfile)
+                    if (turnOffTemp)
                     {
                         turnOffTemp = false;
+                        LastTurnOffProcessId = 0;
                         if (!App.rootHub.running)
                         {
                             if (autoProfileDebugLogLevel > 0)
-                                DS4Windows.AppLogger.LogToGui($"DEBUG: Auto-Profile. Turning DS4Windows on before reverting to default profile", false, true);
+                                DS4Windows.AppLogger.LogToGui($"DEBUG: Auto-Profile. Turning DS4Windows on after leaving TurnOff app", false, true);
 
                             SetAndWaitServiceStatus(true);
                         }
@@ -299,9 +342,8 @@ namespace DS4WinWPF
                 sw.Start();
                 while (App.rootHub.running != serviceRunningStatus && sw.Elapsed.TotalSeconds < 10)
                 {
-                    Thread.SpinWait(1000);
+                    Thread.Sleep(25);
                 }
-                Thread.SpinWait(1000);
             }
         }
 

@@ -889,7 +889,7 @@ namespace DS4Windows
                     if (!abortInputThread)
                     {
                         hDevice.CancelIO();
-                        ds4Input.Join();
+                        ds4Input.Join(1500);
                     }
                 }
                 catch (Exception e)
@@ -913,7 +913,7 @@ namespace DS4Windows
                     {
                         exitOutputThread = true;
                         ds4Output.Interrupt();
-                        ds4Output.Join();
+                        ds4Output.Join(1000);
                     }
                     catch (Exception e)
                     {

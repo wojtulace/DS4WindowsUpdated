@@ -72,6 +72,8 @@ namespace DS4WinWPF.DS4Forms
         private NonFormTimer hotkeysTimer;
         private NonFormTimer autoProfilesTimer;
         private AutoProfileChecker autoprofileChecker;
+        private readonly SemaphoreSlim serviceChangeLock = new SemaphoreSlim(1, 1);
+        private MuteRawInputWatcher muteRawInputWatcher;
         private ProfileEditor editor;
         private bool preserveSize = true;
         private Size oldSize;
@@ -511,7 +513,7 @@ Suspend support not enabled.", true);
         {
             Dispatcher.BeginInvoke((Action)(() =>
             {
-                ChangeService();
+                _ = ChangeServiceAsync(state, fromAutoProfile: true);
             }));
         }
 
@@ -849,21 +851,72 @@ Suspend support not enabled.", true);
 
         public async void ChangeService()
         {
-            StartStopBtn.IsEnabled = false;
-            App root = Application.Current as App;
-            //Tester service = root.rootHubtest;
-            ControlService service = App.rootHub;
-            Task serviceTask = Task.Run(() =>
-            {
-                if (service.running)
-                    service.Stop(immediateUnplug: true);
-                else
-                    service.Start();
-            });
+            await ChangeServiceAsync(null, fromAutoProfile: false);
+        }
 
-            // Log exceptions that might occur
-            Util.LogAssistBackgroundTask(serviceTask);
-            await serviceTask;
+        private async Task ChangeServiceAsync(bool? desiredRunning, bool fromAutoProfile)
+        {
+            await serviceChangeLock.WaitAsync();
+            try
+            {
+                ControlService service = App.rootHub;
+                if (desiredRunning.HasValue && service.running == desiredRunning.Value)
+                {
+                    if (!desiredRunning.Value && fromAutoProfile)
+                    {
+                        StartMuteWatcher(autoprofileChecker.LastTurnOffProcessId);
+                    }
+                    else if (desiredRunning.Value)
+                    {
+                        StopMuteWatcher();
+                    }
+                    return;
+                }
+
+                bool willStart = desiredRunning ?? !service.running;
+                StartStopBtn.IsEnabled = false;
+
+                if (willStart)
+                {
+                    StopMuteWatcher();
+                }
+
+                Task serviceTask = Task.Run(() =>
+                {
+                    if (willStart)
+                        service.Start();
+                    else
+                        service.Stop(immediateUnplug: true);
+                });
+
+                // Log exceptions that might occur
+                Util.LogAssistBackgroundTask(serviceTask);
+                await serviceTask;
+
+                if (!willStart && fromAutoProfile)
+                {
+                    StartMuteWatcher(autoprofileChecker.LastTurnOffProcessId);
+                }
+            }
+            finally
+            {
+                StartStopBtn.IsEnabled = true;
+                serviceChangeLock.Release();
+            }
+        }
+
+        private void StartMuteWatcher(uint gamePid)
+        {
+            muteRawInputWatcher ??= new MuteRawInputWatcher();
+            muteRawInputWatcher.Start(gamePid, () =>
+            {
+                Task.Run(() => autoprofileChecker?.ForceResumeIfTurnedOff());
+            });
+        }
+
+        private void StopMuteWatcher()
+        {
+            muteRawInputWatcher?.Stop();
         }
 
         private void LogListView_MouseDoubleClick(object sender, MouseButtonEventArgs e)
@@ -1029,6 +1082,7 @@ Suspend support not enabled.", true);
 
         private void MainDS4Window_Closed(object sender, EventArgs e)
         {
+            StopMuteWatcher();
             hotkeysTimer.Stop();
             autoProfilesTimer.Stop();
             //autoProfileHolder.Save();
