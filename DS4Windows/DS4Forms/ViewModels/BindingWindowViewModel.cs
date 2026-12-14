@@ -674,6 +674,11 @@ namespace DS4WinWPF.DS4Forms.ViewModels
                     {
                         settings.keyType |= DS4KeyType.ScanCode;
                     }
+
+                    if (macroType.HasFlag(DS4KeyType.PressRelease))
+                    {
+                        settings.keyType |= DS4KeyType.PressRelease;
+                    }
                 }
 
                 if (IsUsingExtras())
@@ -740,6 +745,11 @@ namespace DS4WinWPF.DS4Forms.ViewModels
                     if (hasScanCode)
                     {
                         settings.shiftKeyType |= DS4KeyType.ScanCode;
+                    }
+
+                    if (macroType.HasFlag(DS4KeyType.PressRelease))
+                    {
+                        settings.shiftKeyType |= DS4KeyType.PressRelease;
                     }
                 }
 

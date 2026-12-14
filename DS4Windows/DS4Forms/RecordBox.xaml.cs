@@ -66,6 +66,10 @@ namespace DS4WinWPF.DS4Forms
             {
                 useScanCode.Visibility = Visibility.Collapsed;
             }
+            if (!repeatable)
+            {
+                runOnReleaseCk.Visibility = Visibility.Collapsed;
+            }
 
             ds4.Enabled = false;
             ds4.Elapsed += Ds4_Tick;
@@ -256,6 +260,7 @@ namespace DS4WinWPF.DS4Forms
             loadPresetBtn.IsEnabled = on;
             savePresetBtn.IsEnabled = on;
             macroModeCombo.IsEnabled = on && recordBoxVM.Repeatable;
+            runOnReleaseCk.IsEnabled = on && recordBoxVM.Repeatable;
             clearStepsBtn.IsEnabled = on;
             addWaitTimeBtn.IsEnabled = on;
         }

@@ -332,3 +332,7 @@ ASALocalRun/
 !DS4Windows/libs/x64/
 !DS4Windows/libs/x86/
 
+# Local private conversation exports / notes
+gemini_ga-*.json
+
+

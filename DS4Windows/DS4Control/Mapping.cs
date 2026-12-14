@@ -720,6 +720,14 @@ namespace DS4Windows
 
         //mapcustom
         public static bool[] pressedonce = new bool[2400], macrodone = new bool[DS4_CONTROL_MACRO_ARRAY_LEN];
+        private static readonly int DS4_CONTROLS_COUNT = Enum.GetValues(typeof(DS4Controls)).Length;
+        // Per-device armed state for Controls PressRelease macros (0 = regular, 1 = shift)
+        private static readonly bool[,,] controlPressReleaseArmed = new bool[Global.MAX_DS4_CONTROLLER_COUNT, DS4_CONTROLS_COUNT, 2];
+        // Per-device latch suppressing Regular action after a Shift action was triggered, until control is physically released
+        private static readonly bool[,] shiftLatchedSuppressed = new bool[Global.MAX_DS4_CONTROLLER_COUNT, DS4_CONTROLS_COUNT];
+        // Per-device priority latches for Special Actions combo suppression (zero heap allocations at 1000 Hz)
+        private static readonly int[,] specialActionLatchedPriority = new int[Global.MAX_DS4_CONTROLLER_COUNT, DS4_CONTROLS_COUNT];
+        private static readonly int[,] specialActionConsumedPriority = new int[Global.MAX_DS4_CONTROLLER_COUNT, DS4_CONTROLS_COUNT];
         static bool[] macroControl = new bool[26];
         static uint macroCount = 0;
         static Dictionary<string, Task>[] macroTaskQueue = new Dictionary<string, Task>[Global.MAX_DS4_CONTROLLER_COUNT] { new Dictionary<string, Task>(), new Dictionary<string, Task>(), new Dictionary<string, Task>(), new Dictionary<string, Task>(), new Dictionary<string, Task>(), new Dictionary<string, Task>(), new Dictionary<string, Task>(), new Dictionary<string, Task>() };
@@ -3456,12 +3464,53 @@ namespace DS4Windows
             DS4ControlSettings.ActionType actionType = 0;
             DS4KeyType keyType = DS4KeyType.None;
             DS4Controls usingExtra = DS4Controls.None;
-            if (dcs.shiftActionType != DS4ControlSettings.ActionType.Default && ShiftTrigger(dcs.shiftTrigger, device, cState, eState, tp, fieldMapping))
+            int ctrlIdx = (int)dcs.control;
+            bool validCtrlIdx = ctrlIdx >= 0 && ctrlIdx < DS4_CONTROLS_COUNT;
+            bool isShiftTriggered = dcs.shiftActionType != DS4ControlSettings.ActionType.Default
+                && ShiftTrigger(dcs.shiftTrigger, device, cState, eState, tp, fieldMapping);
+            bool controlCurrentlyActive = validCtrlIdx && (
+                (dcs.shiftActionType == DS4ControlSettings.ActionType.Key && isShiftTriggered) ||
+                (dcs.actionType == DS4ControlSettings.ActionType.Key && !isShiftTriggered)
+                    ? GetBoolActionMapping(device, dcs.control, cState, eState, tp, fieldMapping)
+                    : GetBoolMapping(device, dcs.control, cState, eState, tp, fieldMapping));
+
+            if (validCtrlIdx && !controlCurrentlyActive)
             {
+                shiftLatchedSuppressed[device, ctrlIdx] = false;
+            }
+
+            // If a Shift PressRelease macro was armed and the user released the Shift trigger first, fire it now
+            if (validCtrlIdx && !isShiftTriggered && controlPressReleaseArmed[device, ctrlIdx, 1])
+            {
+                controlPressReleaseArmed[device, ctrlIdx, 1] = false;
+                if (dcs.shiftActionType == DS4ControlSettings.ActionType.Macro && dcs.shiftAction.actionMacro != null)
+                {
+                    PlayMacro(device, macroControl, string.Empty, null, dcs.shiftAction.actionMacro, DS4Controls.None, dcs.shiftKeyType);
+                }
+            }
+
+            bool suppressedByShiftLatch = validCtrlIdx && !isShiftTriggered && shiftLatchedSuppressed[device, ctrlIdx];
+            bool usingShiftAction = false;
+
+            if (isShiftTriggered)
+            {
+                usingShiftAction = true;
                 action = dcs.shiftAction;
                 actionType = dcs.shiftActionType;
                 actionAlias = dcs.shiftAction.actionAlias;
                 keyType = dcs.shiftKeyType;
+
+                if (validCtrlIdx && controlCurrentlyActive)
+                {
+                    shiftLatchedSuppressed[device, ctrlIdx] = true;
+                    controlPressReleaseArmed[device, ctrlIdx, 0] = false;
+                }
+            }
+            else if (suppressedByShiftLatch)
+            {
+                // Suppress regular action until the control physically returns to neutral after a Shift action
+                controlPressReleaseArmed[device, ctrlIdx, 0] = false;
+                ResetToDefaultValue(dcs.control, MappedState, outputfieldMapping);
             }
             else if (dcs.actionType != DS4ControlSettings.ActionType.Default)
             {
@@ -3603,9 +3652,34 @@ namespace DS4Windows
                 if (actionType == DS4ControlSettings.ActionType.Macro)
                 {
                     bool active = GetBoolMapping(device, dcs.control, cState, eState, tp, fieldMapping);
-                    if (active)
+                    if (validCtrlIdx && keyType.HasFlag(DS4KeyType.PressRelease))
                     {
-                        PlayMacro(device, macroControl, string.Empty, null, action.actionMacro, dcs.control, keyType);
+                        int slot = usingShiftAction ? 1 : 0;
+                        if (active)
+                        {
+                            controlPressReleaseArmed[device, ctrlIdx, slot] = true;
+                        }
+                        else if (controlPressReleaseArmed[device, ctrlIdx, slot])
+                        {
+                            controlPressReleaseArmed[device, ctrlIdx, slot] = false;
+                            PlayMacro(device, macroControl, string.Empty, null, action.actionMacro, DS4Controls.None, keyType);
+                        }
+                    }
+                    else if (active)
+                    {
+                        if (IsAltTabMacro(action.actionMacro))
+                        {
+                            PlayMacro(device, macroControl, string.Empty, null, action.actionMacro, dcs.control, keyType);
+                        }
+                        else
+                        {
+                            int macroIdx = DS4ControltoInt(dcs.control);
+                            if (!macrodone[macroIdx])
+                            {
+                                macrodone[macroIdx] = true;
+                                PlayMacro(device, macroControl, string.Empty, null, action.actionMacro, dcs.control, keyType, null, null, true);
+                            }
+                        }
                     }
                     else
                     {
@@ -3960,9 +4034,46 @@ namespace DS4Windows
                 int totalActionCount = GetActions().Count;
                 DS4StateFieldMapping previousFieldMapping = null;
                 List<string> profileActions = getProfileActions(device);
-                //foreach (string actionname in profileActions)
-                for (int actionIndex = 0, profileListLen = profileActions.Count;
-                     actionIndex < profileListLen; actionIndex++)
+                int profileListLen = profileActions.Count;
+
+                // 1. Release latched combo suppression on any control that physically returned to neutral
+                //    and clear per-tick consumed priorities (zero heap allocations at 1000 Hz)
+                for (int c = 0; c < DS4_CONTROLS_COUNT; c++)
+                {
+                    specialActionConsumedPriority[device, c] = 0;
+                    if (specialActionLatchedPriority[device, c] > 0 &&
+                        !getBoolSpecialActionMapping(device, (DS4Controls)c, cState, eState, tp, fieldMapping))
+                    {
+                        specialActionLatchedPriority[device, c] = 0;
+                    }
+                }
+
+                // 2. Ensure actionDone capacity and find longest combo trigger length
+                int maxTriggerLen = 0;
+                for (int i = 0; i < profileListLen; i++)
+                {
+                    string an = profileActions[i];
+                    SpecialAction act = GetProfileAction(device, an);
+                    int idx = GetProfileActionIndexOf(device, an);
+                    while (actionDoneCount < idx + 1)
+                    {
+                        actionDone.Add(new ActionState());
+                        actionDoneCount++;
+                    }
+                    if (act != null && act.trigger.Count > maxTriggerLen)
+                    {
+                        maxTriggerLen = act.trigger.Count;
+                    }
+                }
+                while (actionDoneCount > totalActionCount)
+                {
+                    actionDone.RemoveAt(actionDoneCount - 1);
+                    actionDoneCount--;
+                }
+
+                // 3. Evaluate actions from longest combo down to single-button triggers
+                for (int targetTrigLen = maxTriggerLen; targetTrigLen >= 0; targetTrigLen--)
+                for (int actionIndex = 0; actionIndex < profileListLen; actionIndex++)
                 {
                     //DS4KeyType keyType = getShiftCustomKeyType(device, customKey.Key);
                     //SpecialAction action = GetAction(actionname);
@@ -3971,18 +4082,7 @@ namespace DS4Windows
                     SpecialAction action = GetProfileAction(device, actionname);
                     int index = GetProfileActionIndexOf(device, actionname);
 
-                    if (actionDoneCount < index + 1)
-                    {
-                        actionDone.Add(new ActionState());
-                        actionDoneCount++;
-                    }
-                    else if (actionDoneCount > totalActionCount)
-                    {
-                        actionDone.RemoveAt(actionDoneCount - 1);
-                        actionDoneCount--;
-                    }
-
-                    if (action == null)
+                    if (action == null || action.trigger.Count != targetTrigLen)
                     {
                         continue;
                     }
@@ -3994,8 +4094,34 @@ namespace DS4Windows
                             (GetDS4CSetting(device, action.trigger[0])?.IsDefault ?? false);
                     if (!(action.typeID == SpecialAction.ActionTypeId.None || index < 0))
                     {
+                        int trigLen = action.trigger.Count;
+                        bool suppressedByCombo = false;
+                        if (trigLen > 0)
+                        {
+                            for (int i = 0; i < trigLen; i++)
+                            {
+                                int cIdx = (int)action.trigger[i];
+                                if (cIdx >= 0 && cIdx < DS4_CONTROLS_COUNT &&
+                                    (specialActionConsumedPriority[device, cIdx] > trigLen ||
+                                     specialActionLatchedPriority[device, cIdx] > trigLen))
+                                {
+                                    suppressedByCombo = true;
+                                    break;
+                                }
+                            }
+                        }
+
                         bool triggeractivated = true;
-                        if (action.delayTime > 0.0)
+                        bool rawAllPressed = false;
+                        if (suppressedByCombo)
+                        {
+                            triggeractivated = false;
+                            if (action.typeID == SpecialAction.ActionTypeId.Macro && action.pressRelease)
+                            {
+                                action.firstTouch = false;
+                            }
+                        }
+                        else if (action.delayTime > 0.0)
                         {
                             triggeractivated = false;
                             bool subtriggeractivated = true;
@@ -4075,9 +4201,32 @@ namespace DS4Windows
                                 }
                             }
 
+                            rawAllPressed = triggeractivated;
+
                             // If special action macro is set to run on key release then activate the trigger status only when the trigger key is released
                             if (action.typeID == SpecialAction.ActionTypeId.Macro && action.pressRelease && action.firstTouch)
                                 triggeractivated = !triggeractivated;
+                        }
+
+                        // Multi-button combo claims its component controls for this tick and latches them until physical release,
+                        // suppressing strictly shorter Special Actions (e.g. 2-button combo suppresses 1-button triggers without blocking itself).
+                        if (!suppressedByCombo && trigLen > 1 && (rawAllPressed || triggeractivated))
+                        {
+                            for (int i = 0; i < trigLen; i++)
+                            {
+                                DS4Controls dc = action.trigger[i];
+                                int cIdx = (int)dc;
+                                if (cIdx >= 0 && cIdx < DS4_CONTROLS_COUNT)
+                                {
+                                    if (trigLen > specialActionConsumedPriority[device, cIdx])
+                                        specialActionConsumedPriority[device, cIdx] = trigLen;
+                                    if (rawAllPressed || getBoolSpecialActionMapping(device, dc, cState, eState, tp, fieldMapping))
+                                    {
+                                        if (trigLen > specialActionLatchedPriority[device, cIdx])
+                                            specialActionLatchedPriority[device, cIdx] = trigLen;
+                                    }
+                                }
+                            }
                         }
 
                         bool utriggeractivated = true;
@@ -4476,7 +4625,14 @@ namespace DS4Windows
                             else if (action.typeID == SpecialAction.ActionTypeId.XboxGameDVR || action.typeID == SpecialAction.ActionTypeId.MultiAction)
                             {
                                 actionFound = true;
-
+                                if (suppressedByCombo)
+                                {
+                                    action.firstTouch = false;
+                                    action.tappedOnce = false;
+                                    action.secondtouchbegin = false;
+                                }
+                                else
+                                {
                                 bool tappedOnce = action.tappedOnce, firstTouch = action.firstTouch,
                                     secondtouchbegin = action.secondtouchbegin;
                                 //DateTime pastTime = action.pastTime, firstTap = action.firstTap,
@@ -4621,6 +4777,7 @@ namespace DS4Windows
                                     secondtouchbegin = false;
                                     action.secondtouchbegin = false;
                                 }
+                                }
                             }
                             else
                             {
@@ -4746,27 +4903,34 @@ namespace DS4Windows
             }
         }
 
+        private static bool IsAltTabMacro(int[] macroArr)
+        {
+            return macroArr != null && macroArr.Length >= 4 &&
+                ((macroArr[0] == 164 && macroArr[1] == 9 && macroArr[2] == 9 && macroArr[3] == 164) ||
+                 (macroArr[0] == 18 && macroArr[1] == 9 && macroArr[2] == 9 && macroArr[3] == 18));
+        }
+
         // Play macro as a background task. Optionally the new macro play waits for completion of a previous macro execution (synchronized macro special action). 
         // Macro steps are defined either as macrostr string value, macroLst list<int> object or as macroArr integer array. Only one of these should have a valid macro definition when this method is called.
         // If the macro definition is a macroStr string value then it will be converted as integer array on the fl. If steps are already defined as list or array of integers then there is no need to do type cast conversion.
-        private static void PlayMacro(int device, bool[] macrocontrol, string macroStr, List<int> macroLst, int[] macroArr, DS4Controls control, DS4KeyType keyType, SpecialAction action = null, ActionState actionDoneState = null)
+        private static void PlayMacro(int device, bool[] macrocontrol, string macroStr, List<int> macroLst, int[] macroArr, DS4Controls control, DS4KeyType keyType, SpecialAction action = null, ActionState actionDoneState = null, bool skipMacroDoneCheck = false)
         {
             if (action != null && action.synchronized)
             {
                 // Run special action macros in synchronized order (ie. FirstIn-FirstOut). The trigger control name string is the execution queue identifier (ie. each unique trigger combination has an own synchronization queue).
                 if (!macroTaskQueue[device].TryGetValue(action.controls, out Task prevTask))
-                    macroTaskQueue[device].Add(action.controls, (Task.Factory.StartNew(() => PlayMacroTask(device, macroControl, macroStr, macroLst, macroArr, control, keyType, action, actionDoneState))));
+                    macroTaskQueue[device].Add(action.controls, (Task.Factory.StartNew(() => PlayMacroTask(device, macroControl, macroStr, macroLst, macroArr, control, keyType, action, actionDoneState, skipMacroDoneCheck))));
                 else
-                    macroTaskQueue[device][action.controls] = prevTask.ContinueWith((x) => PlayMacroTask(device, macroControl, macroStr, macroLst, macroArr, control, keyType, action, actionDoneState));
+                    macroTaskQueue[device][action.controls] = prevTask.ContinueWith((x) => PlayMacroTask(device, macroControl, macroStr, macroLst, macroArr, control, keyType, action, actionDoneState, skipMacroDoneCheck));
             }
             else
                 // Run macro as "fire and forget" background task. No need to wait for completion of any of the other macros. 
                 // If the same trigger macro is re-launched while previous macro is still running then the order of parallel macros is not guaranteed.
-                Task.Factory.StartNew(() => PlayMacroTask(device, macroControl, macroStr, macroLst, macroArr, control, keyType, action, actionDoneState));
+                Task.Factory.StartNew(() => PlayMacroTask(device, macroControl, macroStr, macroLst, macroArr, control, keyType, action, actionDoneState, skipMacroDoneCheck));
         }
 
         // Play through a macro. The macro steps are defined either as string, List or Array object (always only one of those parameters is set to a valid value)
-        private static void PlayMacroTask(int device, bool[] macrocontrol, string macroStr, List<int> macroLst, int[] macroArr, DS4Controls control, DS4KeyType keyType, SpecialAction action, ActionState actionDoneState)
+        private static void PlayMacroTask(int device, bool[] macrocontrol, string macroStr, List<int> macroLst, int[] macroArr, DS4Controls control, DS4KeyType keyType, SpecialAction action, ActionState actionDoneState, bool skipMacroDoneCheck = false)
         {
             if (!String.IsNullOrEmpty(macroStr))
             {
@@ -4798,7 +4962,7 @@ namespace DS4Windows
                 if (control != DS4Controls.None)
                     macrodone[DS4ControltoInt(control)] = true;
             }
-            else if (control == DS4Controls.None || !macrodone[DS4ControltoInt(control)])
+            else if (skipMacroDoneCheck || control == DS4Controls.None || !macrodone[DS4ControltoInt(control)])
             {
                 int macroCodeValue;
                 bool[] keydown = new bool[512];

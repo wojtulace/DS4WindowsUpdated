@@ -1,0 +1,45 @@
+name: Build DS4Windows (Custom x64)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "master" ]
+
+jobs:
+  build-x64:
+    runs-on: windows-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Setup .NET 8
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: 8.0.x
+
+    - name: Set up Python 3.10
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.10"
+
+    - name: Restore dependencies
+      run: dotnet restore
+
+    - name: Set version env vars
+      run: |
+        SHORT_VERSION="3.9.9"
+        VERSION="3.9.9-custom.${GITHUB_RUN_NUMBER}"
+        echo "VERSION=$VERSION" >> $GITHUB_ENV
+        echo "SHORT_VERSION=$SHORT_VERSION" >> $GITHUB_ENV
+      shell: bash
+
+    - name: Build X64
+      run: dotnet publish .\DS4Windows\DS4WinWPF.csproj -c Release /p:platform=x64 /p:AssemblyVersion=${{ env.SHORT_VERSION }} /p:FileVersion=${{ env.SHORT_VERSION }} /p:Version=${{ env.VERSION }} -o .\bin\x64\Release\output
+
+    - name: Post-Build script X64
+      run: python .\utils\post-build.py .\bin\x64\Release\output . ${{ env.VERSION }}
+
+    - name: Upload DS4Windows X64 Artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: DS4Windows_${{ env.VERSION }}_x64
+        path: .\bin\x64\Release\DS4Windows_${{ env.VERSION }}_x64.zip

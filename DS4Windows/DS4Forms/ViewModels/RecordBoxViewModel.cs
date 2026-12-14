@@ -86,6 +86,7 @@ namespace DS4WinWPF.DS4Forms.ViewModels
         public int EditMacroIndex { get => editMacroIndex; set => editMacroIndex = value; }
         public Dictionary<int, bool> KeysdownMap { get => keysdownMap; }
         public bool UseScanCode { get => useScanCode; set => useScanCode = value; }
+        public bool RunOnRelease { get => runOnRelease; set => runOnRelease = value; }
         public static HashSet<int> KeydownOverrides { get => keydownOverrides; }
 
         private int editMacroIndex = -1;
@@ -98,6 +99,7 @@ namespace DS4WinWPF.DS4Forms.ViewModels
         private Dictionary<int, bool> ds4InputMap = new Dictionary<int, bool>();
 
         private bool useScanCode;
+        private bool runOnRelease;
 
         private bool repeatable;
         public bool Repeatable { get => repeatable; }
@@ -135,6 +137,15 @@ namespace DS4WinWPF.DS4Forms.ViewModels
             else if (shift && settings.shiftKeyType.HasFlag(DS4KeyType.ScanCode))
             {
                 useScanCode = true;
+            }
+
+            if (!shift && settings.keyType.HasFlag(DS4KeyType.PressRelease))
+            {
+                runOnRelease = true;
+            }
+            else if (shift && settings.shiftKeyType.HasFlag(DS4KeyType.PressRelease))
+            {
+                runOnRelease = true;
             }
 
             if (!shift && settings.actionType == DS4ControlSettings.ActionType.Macro)
@@ -213,6 +224,10 @@ namespace DS4WinWPF.DS4Forms.ViewModels
                 {
                     settings.keyType |= DS4KeyType.ScanCode;
                 }
+                if (runOnRelease)
+                {
+                    settings.keyType |= DS4KeyType.PressRelease;
+                }
             }
             else
             {
@@ -226,6 +241,10 @@ namespace DS4WinWPF.DS4Forms.ViewModels
                 if (useScanCode)
                 {
                     settings.shiftKeyType |= DS4KeyType.ScanCode;
+                }
+                if (runOnRelease)
+                {
+                    settings.shiftKeyType |= DS4KeyType.PressRelease;
                 }
             }
         }
