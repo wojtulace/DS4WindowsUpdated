@@ -14,13 +14,13 @@ Personal fork of [`schmaldeo/DS4Windows`](https://github.com/schmaldeo/DS4Window
 - **Passive Raw Input `Alt+Tab` watcher while paused by AutoProfiles:**
   - Uses passive Win32 Raw Input (`RIDEV_INPUTSINK`) without grabbing an exclusive HID handle so native DualSense games retain full access.
   - Added a per-entry **`Alt+Tab:`** button selector next to `Turn DS4Windows off temporarily` in Auto Profiles (`Mute` default, `(None)`, `PS Button`, `Touchpad Click`, `L3 + R3`) saved in `Auto Profiles.xml`.
-  - Pressing the configured button switches out of the fullscreen game (`Alt+Tab` with `SW_MINIMIZE` fallback) and immediately resumes DS4Windows.
+  - Pressing the configured button switches out of the fullscreen game (`Alt+Tab` with `SW_MINIMIZE` fallback) and immediately resumes DS4Windows (removed legacy 2-second `Thread.Sleep(2000)` stall in `ControlService.Start()` for near-instant resume).
 - **Fixed Windows 11 sleep / hibernate resume:**
   - Added native `WM_POWERBROADCAST` (`PBT_APMSUSPEND`, `PBT_APMRESUMESUSPEND`, `PBT_APMRESUMEAUTOMATIC`) alongside WMI `case 18` (`POWER_RESUME_AUTOMATIC`) with deduplication and a clean 5-second delayed service restart on wake.
 
 ### Controls, Macros, Shift Modifiers & FakerInput
 - **Fixed FakerInput media keys** (`MediaPreviousTrack`, `MediaNextTrack`, etc.) broken by `(ushort)` truncation cast and stale `nativeKeyAlias`.
-- **Automatic `F24` Alt-menu mask (`#MenuMaskKey`-style):** automatically masks bare `Alt` when media/volume keys or mouse actions fire while `LeftAlt`/`RightAlt` is held, preventing browsers and Win32 apps from focusing the menu bar on release without affecting `Alt+Tab` or `Alt+F4`.
+- **Automatic `LCtrl` Alt-menu mask (`#MenuMaskKey`-style):** automatically holds `LCtrl` across `Alt` release when media/volume keys or mouse actions fire while `Alt` is held, preventing browsers (Chrome/Firefox/Edge) and Win32 apps from focusing the menu bar without affecting `Alt+Tab` or `Alt+F4`.
 - **Added `Run on button release` (`PressRelease`)** support to regular Main UI macros (previously only available in Special Actions).
 - **Fixed 1000 Hz double-macro firing** (`macrodone` reset race) and ghost-release triggers when releasing Shift Modifiers.
 - **Special Actions combo priority & cross-suppression:** multi-button Special Actions combos now evaluate before single-button actions and latch-suppress overlapping single-button Controls / Special Actions until physical release.

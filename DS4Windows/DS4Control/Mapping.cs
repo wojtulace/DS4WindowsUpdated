@@ -992,11 +992,20 @@ namespace DS4Windows
                     else
                         outputKBMHandler.PerformKeyPress(nativeKey);
 
-                    if (IsMediaOrVolumeKey(kvpKey))
+                    if (IsAltKey(kvpKey))
+                        maskNextAltRelease = false;
+                    else if (IsMediaOrVolumeKey(kvpKey))
                         needAltMenuMask = true;
+                    else if (!IsCtrlKey(kvpKey))
+                        maskNextAltRelease = false;
                 }
                 else if (gkp.current.toggleCount != 0 && gkp.previous.toggleCount == 0 && !gkp.current.toggle)
                 {
+                    if (IsAltKey(kvpKey) && maskNextAltRelease && !IsCtrlHeld(globalState))
+                    {
+                        BeginAltMaskOnRelease();
+                    }
+
                     if (gkp.previous.scanCodeCount != 0) // use the last type of VK/SC
                         outputKBMHandler.PerformKeyReleaseAlt(nativeKey);
                     else
@@ -1019,8 +1028,12 @@ namespace DS4Windows
                         keyshelddown = kvpKey;
                     }
 
-                    if (IsMediaOrVolumeKey(kvpKey))
+                    if (IsAltKey(kvpKey))
+                        maskNextAltRelease = false;
+                    else if (IsMediaOrVolumeKey(kvpKey))
                         needAltMenuMask = true;
+                    else if (!IsCtrlKey(kvpKey))
+                        maskNextAltRelease = false;
                 }
                 else if (outputKBMHandler.fakeKeyRepeat && (gkp.current.toggleCount != 0 || gkp.previous.toggleCount != 0 || gkp.current.repeatCount != 0 || // repeat or SC/VK transition
                      ((gkp.previous.scanCodeCount == 0) != (gkp.current.scanCodeCount == 0)))) //repeat keystroke after 500ms
@@ -1056,6 +1069,11 @@ namespace DS4Windows
 
                 if ((gkp.current.toggleCount == 0 && gkp.previous.toggleCount == 0) && gkp.current.vkCount + gkp.current.scanCodeCount == 0 && gkp.previous.vkCount + gkp.previous.scanCodeCount != 0)
                 {
+                    if (IsAltKey(kvpKey) && maskNextAltRelease && !IsCtrlHeld(globalState))
+                    {
+                        BeginAltMaskOnRelease();
+                    }
+
                     if (gkp.previous.scanCodeCount != 0) // use the last type of VK/SC
                     {
                         outputKBMHandler.PerformKeyReleaseAlt(nativeKey);
@@ -1069,7 +1087,23 @@ namespace DS4Windows
                 }
             }
 
-            bool emitAltMask = needAltMenuMask && IsAltHeld(globalState);
+            if (needAltMenuMask && IsAltHeld(globalState))
+            {
+                maskNextAltRelease = true;
+            }
+
+            if (pendingAltMaskCtrlRelease && altMaskCtrlSw.ElapsedMilliseconds >= 15)
+            {
+                pendingAltMaskCtrlRelease = false;
+                if (!IsCtrlHeld(globalState))
+                {
+                    uint nativeCtrl = outputKBMMapping.GetRealEventKey(VK_LCONTROL);
+                    if (nativeCtrl != 0)
+                    {
+                        outputKBMHandler.PerformKeyRelease(nativeCtrl);
+                    }
+                }
+            }
 
             globalState.SaveToPrevious(false);
 
@@ -1079,22 +1113,33 @@ namespace DS4Windows
             // Send possible virtual events to system. Only used for FakerInput atm.
             // SendInput version does nothing
             outputKBMHandler.Sync();
-
-            if (emitAltMask)
-            {
-                SendAltMenuMaskKey();
-            }
         }
 
+        private const ushort VK_CONTROL = 0x11;
         private const ushort VK_MENU = 0x12;
+        private const ushort VK_LCONTROL = 0xA2;
+        private const ushort VK_RCONTROL = 0xA3;
         private const ushort VK_LMENU = 0xA4;
         private const ushort VK_RMENU = 0xA5;
-        private const ushort VK_F24 = 0x87;
+
+        private static bool maskNextAltRelease = false;
+        private static bool pendingAltMaskCtrlRelease = false;
+        private static readonly Stopwatch altMaskCtrlSw = new Stopwatch();
 
         private static bool IsMediaOrVolumeKey(ushort vk)
         {
             // VK_VOLUME_MUTE (0xAD) .. VK_MEDIA_PLAY_PAUSE (0xB3)
             return vk >= 0xAD && vk <= 0xB3;
+        }
+
+        private static bool IsAltKey(ushort vk)
+        {
+            return vk == VK_MENU || vk == VK_LMENU || vk == VK_RMENU;
+        }
+
+        private static bool IsCtrlKey(ushort vk)
+        {
+            return vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL;
         }
 
         private static bool IsKeyActiveInState(SyntheticState state, ushort vk)
@@ -1114,16 +1159,57 @@ namespace DS4Windows
                    IsKeyActiveInState(state, VK_MENU);
         }
 
-        private static void SendAltMenuMaskKey()
+        private static bool IsCtrlHeld(SyntheticState state)
         {
-            uint nativeMask = outputKBMMapping.GetRealEventKey(VK_F24);
-            if (nativeMask != 0)
+            return IsKeyActiveInState(state, VK_LCONTROL) ||
+                   IsKeyActiveInState(state, VK_RCONTROL) ||
+                   IsKeyActiveInState(state, VK_CONTROL);
+        }
+
+        /// <summary>
+        /// AutoHotkey-style #MenuMaskKey sequence: hold LCtrl right before Alt releases
+        /// so browsers (Chrome/Firefox/Edge) and Win32 apps never activate the menu bar.
+        /// Releases LCtrl cleanly after ~15 ms (with a 35 ms async safety net).
+        /// </summary>
+        private static void BeginAltMaskOnRelease()
+        {
+            maskNextAltRelease = false;
+            uint nativeCtrl = outputKBMMapping.GetRealEventKey(VK_LCONTROL);
+            if (nativeCtrl == 0) return;
+
+            outputKBMHandler.PerformKeyPress(nativeCtrl);
+            outputKBMHandler.Sync();
+            pendingAltMaskCtrlRelease = true;
+            altMaskCtrlSw.Restart();
+
+            Task.Run(async () =>
             {
-                outputKBMHandler.PerformKeyPress(nativeMask);
-                outputKBMHandler.Sync();
-                outputKBMHandler.PerformKeyRelease(nativeMask);
-                outputKBMHandler.Sync();
-            }
+                await Task.Delay(35);
+                syncStateLock.EnterWriteLock();
+                bool shouldRelease = false;
+                try
+                {
+                    if (pendingAltMaskCtrlRelease)
+                    {
+                        pendingAltMaskCtrlRelease = false;
+                        shouldRelease = !IsCtrlHeld(globalState);
+                    }
+                }
+                finally
+                {
+                    syncStateLock.ExitWriteLock();
+                }
+
+                if (shouldRelease)
+                {
+                    uint ctrlKey = outputKBMMapping.GetRealEventKey(VK_LCONTROL);
+                    if (ctrlKey != 0)
+                    {
+                        outputKBMHandler.PerformKeyRelease(ctrlKey);
+                        outputKBMHandler.Sync();
+                    }
+                }
+            });
         }
 
         public enum Click { None, Left, Middle, Right, Fourth, Fifth, WUP, WDOWN };
@@ -4565,7 +4651,7 @@ namespace DS4Windows
                                         outputKBMHandler.PerformKeyPressAlt(realKey);
                                         if (IsMediaOrVolumeKey(key) && IsAltHeld(globalState))
                                         {
-                                            SendAltMenuMaskKey();
+                                            maskNextAltRelease = true;
                                         }
                                     }
                                     else
@@ -4573,7 +4659,7 @@ namespace DS4Windows
                                         outputKBMHandler.PerformKeyPress(realKey);
                                         if (IsMediaOrVolumeKey(key) && IsAltHeld(globalState))
                                         {
-                                            SendAltMenuMaskKey();
+                                            maskNextAltRelease = true;
                                         }
                                     }
                                 }
