@@ -881,30 +881,47 @@ namespace DS4Windows
                     outputKBMHandler.PerformMouseButtonEventAlt(outputKBMMapping.MOUSEEVENTF_XBUTTONUP, 2);
             }
 
+            bool needAltMenuMask = false;
+
             if (globalState.currentClicks.toggleCount == 0 && globalState.previousClicks.toggleCount == 0)
             {
                 if (globalState.currentClicks.leftCount != 0 && globalState.previousClicks.leftCount == 0)
+                {
                     outputKBMHandler.PerformMouseButtonEvent(outputKBMMapping.MOUSEEVENTF_LEFTDOWN);
+                    needAltMenuMask = true;
+                }
                 else if (globalState.currentClicks.leftCount == 0 && globalState.previousClicks.leftCount != 0)
                     outputKBMHandler.PerformMouseButtonEvent(outputKBMMapping.MOUSEEVENTF_LEFTUP);
 
                 if (globalState.currentClicks.middleCount != 0 && globalState.previousClicks.middleCount == 0)
+                {
                     outputKBMHandler.PerformMouseButtonEvent(outputKBMMapping.MOUSEEVENTF_MIDDLEDOWN);
+                    needAltMenuMask = true;
+                }
                 else if (globalState.currentClicks.middleCount == 0 && globalState.previousClicks.middleCount != 0)
                     outputKBMHandler.PerformMouseButtonEvent(outputKBMMapping.MOUSEEVENTF_MIDDLEUP);
 
                 if (globalState.currentClicks.rightCount != 0 && globalState.previousClicks.rightCount == 0)
+                {
                     outputKBMHandler.PerformMouseButtonEvent(outputKBMMapping.MOUSEEVENTF_RIGHTDOWN);
+                    needAltMenuMask = true;
+                }
                 else if (globalState.currentClicks.rightCount == 0 && globalState.previousClicks.rightCount != 0)
                     outputKBMHandler.PerformMouseButtonEvent(outputKBMMapping.MOUSEEVENTF_RIGHTUP);
 
                 if (globalState.currentClicks.fourthCount != 0 && globalState.previousClicks.fourthCount == 0)
+                {
                     outputKBMHandler.PerformMouseButtonEventAlt(outputKBMMapping.MOUSEEVENTF_XBUTTONDOWN, 1);
+                    needAltMenuMask = true;
+                }
                 else if (globalState.currentClicks.fourthCount == 0 && globalState.previousClicks.fourthCount != 0)
                     outputKBMHandler.PerformMouseButtonEventAlt(outputKBMMapping.MOUSEEVENTF_XBUTTONUP, 1);
 
                 if (globalState.currentClicks.fifthCount != 0 && globalState.previousClicks.fifthCount == 0)
+                {
                     outputKBMHandler.PerformMouseButtonEventAlt(outputKBMMapping.MOUSEEVENTF_XBUTTONDOWN, 2);
+                    needAltMenuMask = true;
+                }
                 else if (globalState.currentClicks.fifthCount == 0 && globalState.previousClicks.fifthCount != 0)
                     outputKBMHandler.PerformMouseButtonEventAlt(outputKBMMapping.MOUSEEVENTF_XBUTTONUP, 2);
 
@@ -913,6 +930,7 @@ namespace DS4Windows
                     outputKBMHandler.PerformMouseWheelEvent(outputKBMMapping.WHEEL_TICK_UP, 0);
                     oldnow = DateTime.UtcNow;
                     wheel = outputKBMMapping.WHEEL_TICK_UP;
+                    needAltMenuMask = true;
                 }
                 else if (globalState.currentClicks.wUpCount == 0 && globalState.previousClicks.wUpCount != 0)
                     wheel = 0;
@@ -922,6 +940,7 @@ namespace DS4Windows
                     outputKBMHandler.PerformMouseWheelEvent(outputKBMMapping.WHEEL_TICK_DOWN, 0);
                     oldnow = DateTime.UtcNow;
                     wheel = outputKBMMapping.WHEEL_TICK_DOWN;
+                    needAltMenuMask = true;
                 }
                 if (globalState.currentClicks.wDownCount == 0 && globalState.previousClicks.wDownCount != 0)
                     wheel = 0;
@@ -972,6 +991,9 @@ namespace DS4Windows
                         outputKBMHandler.PerformKeyPressAlt(nativeKey);
                     else
                         outputKBMHandler.PerformKeyPress(nativeKey);
+
+                    if (IsMediaOrVolumeKey(kvpKey))
+                        needAltMenuMask = true;
                 }
                 else if (gkp.current.toggleCount != 0 && gkp.previous.toggleCount == 0 && !gkp.current.toggle)
                 {
@@ -996,6 +1018,9 @@ namespace DS4Windows
                         pressagain = false;
                         keyshelddown = kvpKey;
                     }
+
+                    if (IsMediaOrVolumeKey(kvpKey))
+                        needAltMenuMask = true;
                 }
                 else if (outputKBMHandler.fakeKeyRepeat && (gkp.current.toggleCount != 0 || gkp.previous.toggleCount != 0 || gkp.current.repeatCount != 0 || // repeat or SC/VK transition
                      ((gkp.previous.scanCodeCount == 0) != (gkp.current.scanCodeCount == 0)))) //repeat keystroke after 500ms
@@ -1044,6 +1069,8 @@ namespace DS4Windows
                 }
             }
 
+            bool emitAltMask = needAltMenuMask && IsAltHeld(globalState);
+
             globalState.SaveToPrevious(false);
 
             syncStateLock.ExitWriteLock();
@@ -1052,6 +1079,51 @@ namespace DS4Windows
             // Send possible virtual events to system. Only used for FakerInput atm.
             // SendInput version does nothing
             outputKBMHandler.Sync();
+
+            if (emitAltMask)
+            {
+                SendAltMenuMaskKey();
+            }
+        }
+
+        private const ushort VK_MENU = 0x12;
+        private const ushort VK_LMENU = 0xA4;
+        private const ushort VK_RMENU = 0xA5;
+        private const ushort VK_F24 = 0x87;
+
+        private static bool IsMediaOrVolumeKey(ushort vk)
+        {
+            // VK_VOLUME_MUTE (0xAD) .. VK_MEDIA_PLAY_PAUSE (0xB3)
+            return vk >= 0xAD && vk <= 0xB3;
+        }
+
+        private static bool IsKeyActiveInState(SyntheticState state, ushort vk)
+        {
+            if (state.keyPresses.TryGetValue(vk, out SyntheticState.KeyPresses kp))
+            {
+                return (kp.current.vkCount + kp.current.scanCodeCount) > 0 ||
+                       (kp.current.toggleCount > 0 && kp.current.toggle);
+            }
+            return false;
+        }
+
+        private static bool IsAltHeld(SyntheticState state)
+        {
+            return IsKeyActiveInState(state, VK_LMENU) ||
+                   IsKeyActiveInState(state, VK_RMENU) ||
+                   IsKeyActiveInState(state, VK_MENU);
+        }
+
+        private static void SendAltMenuMaskKey()
+        {
+            uint nativeMask = outputKBMMapping.GetRealEventKey(VK_F24);
+            if (nativeMask != 0)
+            {
+                outputKBMHandler.PerformKeyPress(nativeMask);
+                outputKBMHandler.Sync();
+                outputKBMHandler.PerformKeyRelease(nativeMask);
+                outputKBMHandler.Sync();
+            }
         }
 
         public enum Click { None, Left, Middle, Right, Fourth, Fifth, WUP, WDOWN };
@@ -4489,9 +4561,21 @@ namespace DS4Windows
                                         kp.current.repeatCount++;
                                     }
                                     else if (action.keyType.HasFlag(DS4KeyType.ScanCode))
+                                    {
                                         outputKBMHandler.PerformKeyPressAlt(realKey);
+                                        if (IsMediaOrVolumeKey(key) && IsAltHeld(globalState))
+                                        {
+                                            SendAltMenuMaskKey();
+                                        }
+                                    }
                                     else
+                                    {
                                         outputKBMHandler.PerformKeyPress(realKey);
+                                        if (IsMediaOrVolumeKey(key) && IsAltHeld(globalState))
+                                        {
+                                            SendAltMenuMaskKey();
+                                        }
+                                    }
                                 }
                             }
                             else if (action.typeID == SpecialAction.ActionTypeId.DisconnectBT)

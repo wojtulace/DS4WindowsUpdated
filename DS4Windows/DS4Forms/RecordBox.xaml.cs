@@ -96,20 +96,29 @@ namespace DS4WinWPF.DS4Forms
             recordBoxVM.MacroSteps.CollectionChanged += MacroSteps_CollectionChanged;
             Save += RecordBox_Save;
             Cancel += RecordBox_Cancel;
+            Unloaded += RecordBox_Unloaded;
+        }
+
+        public void Cleanup()
+        {
+            recordBoxVM.RevertControlsSettings();
+            ds4.Stop();
+            ds4.Elapsed -= Ds4_Tick;
+        }
+
+        private void RecordBox_Unloaded(object sender, RoutedEventArgs e)
+        {
+            Cleanup();
         }
 
         private void RecordBox_Cancel(object sender, EventArgs e)
         {
-            recordBoxVM.RevertControlsSettings();
-            ds4.Stop();
-            ds4.Elapsed -= Ds4_Tick;
+            Cleanup();
         }
 
         private void RecordBox_Save(object sender, EventArgs e)
         {
-            recordBoxVM.RevertControlsSettings();
-            ds4.Stop();
-            ds4.Elapsed -= Ds4_Tick;
+            Cleanup();
         }
 
         private void MacroSteps_CollectionChanged(object sender,

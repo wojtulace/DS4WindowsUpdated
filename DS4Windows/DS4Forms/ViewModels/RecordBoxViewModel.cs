@@ -443,8 +443,11 @@ namespace DS4WinWPF.DS4Forms.ViewModels
         /// </summary>
         public void RevertControlsSettings()
         {
-            Global.TouchOutMode[deviceNum] = oldTouchpadMode;
-            oldTouchpadMode = TouchpadOutMode.None;
+            if (oldTouchpadMode != TouchpadOutMode.None)
+            {
+                Global.TouchOutMode[deviceNum] = oldTouchpadMode;
+                oldTouchpadMode = TouchpadOutMode.None;
+            }
         }
     }
 

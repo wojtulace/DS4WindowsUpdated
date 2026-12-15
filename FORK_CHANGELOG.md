@@ -35,10 +35,12 @@ Personal fork of [`schmaldeo/DS4Windows`](https://github.com/schmaldeo/DS4Window
 
 ### Controls, Macros, Shift Modifiers & FakerInput
 - **Fixed FakerInput media keys** (`MediaPreviousTrack`, `MediaNextTrack`, etc.) broken by `(ushort)` truncation cast and stale `nativeKeyAlias`.
+- **Automatic `F24` Alt-menu mask (`#MenuMaskKey`-style):** automatically masks bare `Alt` when media/volume keys or mouse actions fire while `LeftAlt`/`RightAlt` is held, preventing browsers and Win32 apps from focusing the menu bar on release without affecting `Alt+Tab` or `Alt+F4`.
 - **Added `Run on button release` (`PressRelease`)** support to regular Main UI macros (previously only available in Special Actions).
 - **Fixed 1000 Hz double-macro firing** (`macrodone` reset race) and ghost-release triggers when releasing Shift Modifiers.
 - **Special Actions combo priority & cross-suppression:** multi-button Special Actions combos now evaluate before single-button actions and latch-suppress overlapping single-button Controls / Special Actions until physical release.
 - **Fixed `Use Controller Readout` off-by-3 index bug** in `ProfileEditor`.
+- **Fixed Touchpad Output Mode randomly switching to `Passthru`** when closing the Macro Editor (`RecordBox` / `RecordBoxWindow`) via `X` / `Alt+F4` (missing `RevertControlsSettings()` cleanup) or pressing `Ctrl+Tab` inside the Touchpad tab.
 
 ---
 

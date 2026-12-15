@@ -921,16 +921,20 @@ namespace DS4WinWPF.DS4Forms
             Close();
         }
 
+        private RecordBox activeRecordBox;
+
         private void RecordMacroBtn_Click(object sender, RoutedEventArgs e)
         {
             RecordBox box = new RecordBox(bindingVM.DeviceNum, bindingVM.Settings,
                 bindingVM.ActionBinding.IsShift());
+            activeRecordBox = box;
             box.Visibility = Visibility.Visible;
             mapBindingPanel.Visibility = Visibility.Collapsed;
             extrasSidePanel.Visibility = Visibility.Collapsed;
             fullPanel.Children.Add(box);
             box.Cancel += (sender2, args) =>
             {
+                activeRecordBox = null;
                 box.Visibility = Visibility.Collapsed;
                 fullPanel.Children.Remove(box);
                 box = null;
@@ -940,6 +944,7 @@ namespace DS4WinWPF.DS4Forms
 
             box.Save += (sender2, args) =>
             {
+                activeRecordBox = null;
                 box.Visibility = Visibility.Collapsed;
                 fullPanel.Children.Remove(box);
                 box = null;
@@ -967,6 +972,12 @@ namespace DS4WinWPF.DS4Forms
 
         private void Window_Closing(object sender, System.ComponentModel.CancelEventArgs e)
         {
+            if (activeRecordBox != null)
+            {
+                activeRecordBox.Cleanup();
+                activeRecordBox = null;
+            }
+
             bindingVM.WriteBinds();
 
             UnregisterDataContext();

@@ -1277,7 +1277,7 @@
                             </ComboBox>
                         </StackPanel>
 
-                        <TabControl x:Name="touchOutputTabControl" SelectedIndex="{Binding TouchpadOutputIndex, FallbackValue='0'}" BorderBrush="{x:Null}" Margin="{StaticResource spaceMargin}">
+                        <TabControl x:Name="touchOutputTabControl" SelectedIndex="{Binding TouchpadOutputIndex, Mode=OneWay, FallbackValue='0'}" BorderBrush="{x:Null}" Margin="{StaticResource spaceMargin}">
                             <TabItem Header="{lex:Loc Mouse}" Visibility="Collapsed">
                                 <StackPanel>
                                     <Grid>

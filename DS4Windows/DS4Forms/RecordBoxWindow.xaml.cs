@@ -38,16 +38,23 @@ namespace DS4WinWPF.DS4Forms
     public partial class RecordBoxWindow : Window
     {
         public event EventHandler Saved;
+        private readonly RecordBox recordBox;
 
         public RecordBoxWindow(int deviceNum, DS4Windows.DS4ControlSettings settings, bool repeatable = true)
         {
             InitializeComponent();
 
-            RecordBox box = new RecordBox(deviceNum, settings, false, repeatable: repeatable);
-            mainPanel.Children.Add(box);
+            recordBox = new RecordBox(deviceNum, settings, false, repeatable: repeatable);
+            mainPanel.Children.Add(recordBox);
 
-            box.Save += RecordBox_Save;
-            box.Cancel += Box_Cancel;
+            recordBox.Save += RecordBox_Save;
+            recordBox.Cancel += Box_Cancel;
+            Closing += RecordBoxWindow_Closing;
+        }
+
+        private void RecordBoxWindow_Closing(object sender, System.ComponentModel.CancelEventArgs e)
+        {
+            recordBox?.Cleanup();
         }
 
         private void Box_Cancel(object sender, EventArgs e)
