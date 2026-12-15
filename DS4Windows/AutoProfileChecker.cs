@@ -193,6 +193,12 @@ namespace DS4WinWPF
 
                             SetAndWaitServiceStatus(false);
                         }
+                        else
+                        {
+                            // Ensure MainWindow still arms the passive Alt+Tab watcher even if
+                            // DS4Windows was already stopped or transitioning when focus entered the game.
+                            RequestServiceChange?.Invoke(this, false);
+                        }
                     }
 
                     tempAutoProfile = matchedProfileEntity;

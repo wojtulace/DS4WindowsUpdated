@@ -56,6 +56,8 @@ namespace DS4WinWPF.DS4Control
         private const ushort VK_TAB = 0x09;
         private const ushort VK_LMENU = 0xA4;
         private const int SW_MINIMIZE = 6;
+        private const uint WM_SYSCOMMAND = 0x0112;
+        private const int SC_MINIMIZE = 0xF020;
 
         private const long ARM_DELAY_MS = 350;
         private const long TRIGGER_COOLDOWN_MS = 750;
@@ -72,6 +74,7 @@ namespace DS4WinWPF.DS4Control
         private long lastTriggerElapsedMs = -TRIGGER_COOLDOWN_MS;
         private bool prevMutePressed;
         private bool seenReleased;
+        private bool loggedFirstPacket;
         private int switchInFlight;
 
         public bool IsRunning => isRunning;
@@ -90,13 +93,15 @@ namespace DS4WinWPF.DS4Control
             if (isRunning)
             {
                 targetGamePid = gamePid;
-                if (activeTriggerButton != triggerButton)
-                {
-                    activeTriggerButton = triggerButton;
-                    prevMutePressed = false;
-                    seenReleased = false;
-                }
+                activeTriggerButton = triggerButton;
                 onMuteSwitchCompleted = onSwitchCompleted;
+                prevMutePressed = false;
+                seenReleased = false;
+                loggedFirstPacket = false;
+                lastTriggerElapsedMs = -TRIGGER_COOLDOWN_MS;
+                Interlocked.Exchange(ref switchInFlight, 0);
+                activeStopwatch.Restart();
+                AppLogger.LogToGui($"Alt+Tab watcher re-armed ({triggerButton}) for PID {gamePid}", false);
                 return;
             }
 
@@ -106,6 +111,7 @@ namespace DS4WinWPF.DS4Control
             dualSenseDeviceCache.Clear();
             prevMutePressed = false;
             seenReleased = false;
+            loggedFirstPacket = false;
             lastTriggerElapsedMs = -TRIGGER_COOLDOWN_MS;
             Interlocked.Exchange(ref switchInFlight, 0);
             activeStopwatch.Restart();
@@ -152,6 +158,7 @@ namespace DS4WinWPF.DS4Control
                 }
 
                 isRunning = true;
+                AppLogger.LogToGui($"Alt+Tab watcher armed ({triggerButton}) for PID {gamePid}", false);
             }
             catch (Exception ex)
             {
@@ -295,6 +302,12 @@ namespace DS4WinWPF.DS4Control
                     continue;
                 }
 
+                if (!loggedFirstPacket)
+                {
+                    loggedFirstPacket = true;
+                    AppLogger.LogToGui($"Alt+Tab watcher receiving DualSense input (report 0x{reportId:X2}, size {dwSizeHid})", false);
+                }
+
                 byte btn9 = rawDataBuffer[reportStart + 9 + reportOffset];
                 byte btn10 = rawDataBuffer[reportStart + 10 + reportOffset];
                 bool triggerNow = activeTriggerButton switch
@@ -413,9 +426,17 @@ namespace DS4WinWPF.DS4Control
                 if (!switched && fgHwnd != IntPtr.Zero)
                 {
                     ShowWindow(fgHwnd, SW_MINIMIZE);
+                    PostMessage(fgHwnd, WM_SYSCOMMAND, (IntPtr)SC_MINIMIZE, IntPtr.Zero);
                     Thread.Sleep(60);
 
-                    if (GetForegroundWindow() == IntPtr.Zero)
+                    IntPtr afterHwnd = GetForegroundWindow();
+                    uint afterPid = 0;
+                    if (afterHwnd != IntPtr.Zero)
+                    {
+                        GetWindowThreadProcessId(afterHwnd, out afterPid);
+                    }
+
+                    if (afterHwnd == IntPtr.Zero || (watchPid != 0 && afterPid == watchPid))
                     {
                         IntPtr trayHwnd = FindWindow("Shell_TrayWnd", null);
                         if (trayHwnd != IntPtr.Zero)
@@ -425,7 +446,7 @@ namespace DS4WinWPF.DS4Control
                     }
                 }
 
-                AppLogger.LogToGui("Mute pressed during AutoProfile pause: switched away from game and resuming DS4Windows", false);
+                AppLogger.LogToGui($"{activeTriggerButton} pressed during AutoProfile pause: switched away from game and resuming DS4Windows", false);
                 callback?.Invoke();
             }
             catch (Exception ex)
@@ -574,5 +595,8 @@ namespace DS4WinWPF.DS4Control
 
         [DllImport("user32.dll")]
         private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
     }
 }
