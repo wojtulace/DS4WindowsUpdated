@@ -4,7 +4,7 @@ Personal fork of [`schmaldeo/DS4Windows`](https://github.com/schmaldeo/DS4Window
 
 ---
 
-## Highlights (v3.9.9-custom.1)
+## Highlights (v3.9.9-custom.2)
 
 ### Windows 11 Service Stop/Start, Sleep Resume & AutoProfiles
 - **Fixed broken `Stop` / native DualSense detection on Windows 11:**
