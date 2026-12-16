@@ -265,23 +265,20 @@ namespace DS4WinWPF
             IntPtr hWnd = GetForegroundWindow();
             if (hWnd == IntPtr.Zero)
             {
-                // Top window unknown or cannot acquire a handle. Return FALSE and return unknown process and wndTitle values
+                // Foreground lost (e.g., closed/minimized game to empty desktop).
+                // If an AutoProfile is currently active, signal a change so DS4Windows resumes / reverts cleanly.
                 prevForegroundWnd = IntPtr.Zero;
                 prevForegroundProcessID = 0;
+                prevForegroundProcessName = string.Empty;
+                prevForegroundWndTitleName = string.Empty;
                 topProcessName = topWndTitleName = String.Empty;
-                return false;
+                return tempAutoProfile != null;
             }
 
-            //
-            // If this function was called from "auto-profile watcher timer" then check cached "previous hWnd handle". If the current hWnd is the same
-            // as during the previous check then return cached previous wnd and name values (ie. foreground app and window are assumed to be the same, so no need to re-query names).
-            // This should optimize the auto-profile timer check process and causes less burden to .NET GC collector because StringBuffer is not re-allocated every second.
-            //
-            // Note! hWnd handles may be re-cycled but not during the lifetime of the window. This "cache" optimization still works because when an old window is closed
-            // then foreground window changes to something else and the cached prevForgroundWnd variable is updated to store the new hWnd handle.
-            // It doesn't matter even when the previously cached handle is recycled by WinOS to represent some other window (it is no longer used as a cached value anyway).
-            //
-            if (hWnd == prevForegroundWnd)
+            bool hasValidCachedPath = !string.IsNullOrEmpty(prevForegroundProcessName) &&
+                !prevForegroundProcessName.EndsWith("\\applicationframehost.exe", StringComparison.OrdinalIgnoreCase);
+
+            if (hWnd == prevForegroundWnd && hasValidCachedPath)
             {
                 // checking if current window title has changed, otherwise return cached values
                 topProcessName = prevForegroundProcessName;
@@ -297,40 +294,99 @@ namespace DS4WinWPF
 
             prevForegroundWnd = hWnd;
 
-            IntPtr hProcess = IntPtr.Zero;
             uint lpdwProcessId = 0;
             GetWindowThreadProcessId(hWnd, out lpdwProcessId);
 
-            if (lpdwProcessId == prevForegroundProcessID)
+            if (lpdwProcessId != 0 && lpdwProcessId == prevForegroundProcessID && hasValidCachedPath)
             {
                 topProcessName = prevForegroundProcessName;
             }
             else
             {
                 prevForegroundProcessID = lpdwProcessId;
+                string resolvedPath = QueryProcessImagePath(lpdwProcessId);
 
-                hProcess = OpenProcess(0x0410, false, lpdwProcessId);
-                if (hProcess != IntPtr.Zero) GetModuleFileNameEx(hProcess, IntPtr.Zero, autoProfileCheckTextBuilder, autoProfileCheckTextBuilder.Capacity);
-                else autoProfileCheckTextBuilder.Clear();
+                // UWP / Microsoft Store / Xbox Game Pass apps can be hosted inside ApplicationFrameHost.exe;
+                // resolve the real child window PID so path-based AutoProfiles match the actual game executable.
+                if (resolvedPath.EndsWith("\\applicationframehost.exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    uint childPid = FindHostedUwpProcessId(hWnd, lpdwProcessId);
+                    if (childPid != 0)
+                    {
+                        string childPath = QueryProcessImagePath(childPid);
+                        if (!string.IsNullOrEmpty(childPath))
+                        {
+                            prevForegroundProcessID = childPid;
+                            resolvedPath = childPath;
+                        }
+                    }
+                }
 
-                prevForegroundProcessName = topProcessName = autoProfileCheckTextBuilder.Replace('/', '\\').ToString().ToLower();
+                prevForegroundProcessName = topProcessName = resolvedPath;
             }
 
+            autoProfileCheckTextBuilder.Clear();
             GetWindowText(hWnd, autoProfileCheckTextBuilder, autoProfileCheckTextBuilder.Capacity);
             prevForegroundWndTitleName = topWndTitleName = autoProfileCheckTextBuilder.ToString().ToLower();
 
-
-            if (hProcess != IntPtr.Zero) CloseHandle(hProcess);
-
             if (autoProfileDebugLogLevel > 0)
-                DS4Windows.AppLogger.LogToGui($"DEBUG: Auto-Profile. PID={lpdwProcessId}  Path={topProcessName} | WND={hWnd}  Title={topWndTitleName}", false, true);
+                DS4Windows.AppLogger.LogToGui($"DEBUG: Auto-Profile. PID={prevForegroundProcessID}  Path={topProcessName} | WND={hWnd}  Title={topWndTitleName}", false, true);
 
             return true;
+        }
+
+        private string QueryProcessImagePath(uint processId)
+        {
+            if (processId == 0)
+                return string.Empty;
+
+            // Use PROCESS_QUERY_LIMITED_INFORMATION (0x1000) + QueryFullProcessImageName so protected,
+            // anti-cheat, elevated, and Xbox Game Pass / WindowsApps processes are resolved without PROCESS_VM_READ.
+            IntPtr hProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, processId);
+            if (hProcess == IntPtr.Zero)
+                return string.Empty;
+
+            try
+            {
+                autoProfileCheckTextBuilder.Clear();
+                int capacity = autoProfileCheckTextBuilder.Capacity;
+                if (QueryFullProcessImageName(hProcess, 0, autoProfileCheckTextBuilder, ref capacity) && capacity > 0)
+                {
+                    return autoProfileCheckTextBuilder.Replace('/', '\\').ToString().ToLower();
+                }
+
+                return string.Empty;
+            }
+            finally
+            {
+                CloseHandle(hProcess);
+            }
+        }
+
+        private static uint FindHostedUwpProcessId(IntPtr hostHwnd, uint hostPid)
+        {
+            uint foundPid = 0;
+            EnumChildWindows(hostHwnd, (childHwnd, _) =>
+            {
+                GetWindowThreadProcessId(childHwnd, out uint childPid);
+                if (childPid != 0 && childPid != hostPid)
+                {
+                    foundPid = childPid;
+                    return false; // stop enumerating
+                }
+                return true;
+            }, IntPtr.Zero);
+            return foundPid;
         }
 
         private static unsafe string GetWindowTitle(HWND handle)
         {
             var strLength = PInvoke.GetWindowTextLength(handle) + 1;
+            if (strLength <= 1)
+                return string.Empty;
+            if (strLength > 2048)
+                strLength = 2048;
+
             var buffer = stackalloc char[strLength];
             if (PInvoke.GetWindowText(handle, buffer, strLength) > 0)
                 return Marshal.PtrToStringAuto((IntPtr)buffer) ?? string.Empty;
@@ -386,11 +442,19 @@ namespace DS4WinWPF
             }
         }
 
+        private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+
+        private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
         [DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();
 
         [DllImport("user32.dll")]
         private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
 
         [DllImport("kernel32.dll")]
         private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
@@ -398,8 +462,9 @@ namespace DS4WinWPF
         [DllImport("kernel32.dll")]
         private static extern bool CloseHandle(IntPtr handle);
 
-        [DllImport("psapi.dll")]
-        private static extern uint GetModuleFileNameEx(IntPtr hWnd, IntPtr hModule, StringBuilder lpFileName, int nSize);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool QueryFullProcessImageName(IntPtr hProcess, int dwFlags, StringBuilder lpExeName, ref int lpdwSize);
 
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
         private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nSize);

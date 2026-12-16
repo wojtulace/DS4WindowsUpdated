@@ -217,6 +217,9 @@ namespace DS4WinWPF.DS4Forms
 
             // Log exceptions that might occur
             Util.LogAssistBackgroundTask(tempTask);
+
+            // Upstream auto-updater disabled in custom fork (pointed to upstream schmaldeo/DS4Windows)
+            /*
 #if !BETA_VERSION
             tempTask = Task.Delay(100).ContinueWith(_ =>
             {
@@ -239,16 +242,10 @@ namespace DS4WinWPF.DS4Forms
 
                     Global.LastChecked = DateTime.Now;
                 }
-
-                // Check if main window closing was requested from app update.
-                // Quit task early
-                //if (contextclose)
-                //{
-                //    return;
-                //}
             });
 #endif
             Util.LogAssistBackgroundTask(tempTask);
+            */
         }
 
         private void DisplayUpdaterWindow(string version)

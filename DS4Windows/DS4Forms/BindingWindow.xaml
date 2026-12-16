@@ -24,6 +24,16 @@
 
             <GroupBox Header="{lex:Loc Extra}" x:Name="extrasGB" Margin="0,16,0,0">
                 <StackPanel Orientation="Vertical" Margin="2,0">
+                    <StackPanel Orientation="Vertical" Margin="0,4,0,12">
+                        <CheckBox IsChecked="{Binding UseMouseSens}"
+                                  Margin="{StaticResource spaceMargin}"
+                                  ToolTip="Changes stick mouse sensitivity while held. Suppresses this button's normal bind when stick mouse movement is active.">
+                            <TextBlock Text="{lex:Loc BindingWin.ChangeMouseSensitivity}" TextWrapping="Wrap" />
+                        </CheckBox>
+                        <xctk:IntegerUpDown Value="{Binding MouseSens}" MinWidth="50" Height="20"
+                                            Minimum="0" Maximum="255" />
+                    </StackPanel>
+
                     <StackPanel Orientation="Horizontal" Margin="{StaticResource spaceMargin}">
                         <Label Content="{lex:Loc Rumble}" />
                         <Button x:Name="testRumbleBtn" Width="60" Content="{lex:Loc Test}" Click="TestRumbleBtn_Click" />
@@ -76,15 +86,6 @@
                             <Label Content="{lex:Loc FlashRate}"/>
                             <xctk:IntegerUpDown MinWidth="50" Value="{Binding FlashRate}"
                                                 Minimum="0" Maximum="20" />
-                        </StackPanel>
-                        <StackPanel Orientation="Vertical">
-                            <CheckBox IsChecked="{Binding UseMouseSens}"
-                                      Margin="{StaticResource spaceMargin}"
-                                      ToolTip="Changes stick mouse sensitivity while held. Suppresses this button's normal bind when stick mouse movement is active.">
-                                <TextBlock Text="{lex:Loc BindingWin.ChangeMouseSensitivity}" TextWrapping="Wrap" />
-                            </CheckBox>
-                            <xctk:IntegerUpDown Value="{Binding MouseSens}" MinWidth="50" Height="20"
-                                                Minimum="0" Maximum="255" />
                         </StackPanel>
                     </StackPanel>
                 </StackPanel>

@@ -4,13 +4,14 @@ Personal fork of [`schmaldeo/DS4Windows`](https://github.com/schmaldeo/DS4Window
 
 ---
 
-## Highlights (v3.9.9-custom.3)
+## Highlights (v3.9.9-custom.4)
 
 ### Windows 11 Service Stop/Start, Startup, Sleep Resume & AutoProfiles
 - **Fixed broken `Stop` / native DualSense detection on Windows 11:**
   - `HidDevice.CloseDevice()` now cancels pending overlapped I/O (`CancelIoEx`) and properly closes `SafeReadHandle`, releasing the exclusive HID handle immediately so native DualSense games detect the controller without killing `DS4Windows.exe` or reconnecting Bluetooth.
   - Added bounded timeouts to `WriteOutputReportViaInterrupt` and `DS4Device` input/output thread joins so `Stop()` never hangs.
   - Fixed `AutoProfileChecker` pause/resume state handling so DS4Windows reliably pauses and resumes regardless of `Revert to default profile`.
+  - Fixed intermittent AutoProfile detection failures (especially on Xbox Game Pass / Microsoft Store / UWP and anti-cheat games): switched process lookup from `OpenProcess(0x0410)` / `GetModuleFileNameEx` to `PROCESS_QUERY_LIMITED_INFORMATION` + `QueryFullProcessImageName`, added `ApplicationFrameHost.exe` child-PID resolution, stopped caching empty/failed process paths across splash-to-game transitions, and resumed cleanly when focus drops to an empty desktop.
 - **Passive Raw Input `Alt+Tab` watcher while paused by AutoProfiles:**
   - Uses passive Win32 Raw Input (`RIDEV_INPUTSINK`) without grabbing an exclusive HID handle so native DualSense games retain full access.
   - Added a per-entry **`Alt+Tab:`** button selector next to `Turn DS4Windows off temporarily` in Auto Profiles (`Mute` default, `(None)`, `PS Button`, `Touchpad Click`, `L3 + R3`) saved in `Auto Profiles.xml`.
