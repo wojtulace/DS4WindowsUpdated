@@ -78,8 +78,11 @@
                                                 Minimum="0" Maximum="20" />
                         </StackPanel>
                         <StackPanel Orientation="Vertical">
-                            <CheckBox Content="{lex:Loc BindingWin.ChangeMouseSensitivity}" IsChecked="{Binding UseMouseSens}"
-                                      Margin="{StaticResource spaceMargin}" />
+                            <CheckBox IsChecked="{Binding UseMouseSens}"
+                                      Margin="{StaticResource spaceMargin}"
+                                      ToolTip="Changes stick mouse sensitivity while held. Suppresses this button's normal bind when stick mouse movement is active.">
+                                <TextBlock Text="{lex:Loc BindingWin.ChangeMouseSensitivity}" TextWrapping="Wrap" />
+                            </CheckBox>
                             <xctk:IntegerUpDown Value="{Binding MouseSens}" MinWidth="50" Height="20"
                                                 Minimum="0" Maximum="255" />
                         </StackPanel>

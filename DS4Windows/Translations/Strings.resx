@@ -926,7 +926,7 @@ Disabled:
     <value>Change Light</value>
   </data>
   <data name="BindingWin.ChangeMouseSensitivity" xml:space="preserve">
-    <value>Change Mouse Sensitivity</value>
+    <value>Mouse Sensitivity Modifier</value>
   </data>
   <data name="BindingWin.KeyAndRelMouse" xml:space="preserve">
     <value>KB &amp; Rel Mouse</value>

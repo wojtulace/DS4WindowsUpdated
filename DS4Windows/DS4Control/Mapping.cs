@@ -728,6 +728,9 @@ namespace DS4Windows
         // Per-device latch suppressing a Shift Trigger's own base action (e.g. R1 = Alt)
         // once any Shift Modifier using that trigger activates, until the trigger button is physically released
         private static readonly bool[,] shiftTriggerSuppressed = new bool[Global.MAX_DS4_CONTROLLER_COUNT, DS4_CONTROLS_COUNT];
+        // Per-device latch suppressing a control's base action when it has Extra -> Mouse Sensitivity enabled
+        // and mouse stick movement is active while the control is held, until physically released
+        private static readonly bool[,] mouseSensSuppressed = new bool[Global.MAX_DS4_CONTROLLER_COUNT, DS4_CONTROLS_COUNT];
         // Deferred single-key Shift / Special Action presses waiting for an active Alt trigger to release cleanly
         private static readonly ushort[,] deferredShiftKeyVk = new ushort[Global.MAX_DS4_CONTROLLER_COUNT, DS4_CONTROLS_COUNT];
         private static readonly bool[,] deferredShiftKeyScanCode = new bool[Global.MAX_DS4_CONTROLLER_COUNT, DS4_CONTROLS_COUNT];
@@ -1339,15 +1342,111 @@ namespace DS4Windows
             }
         }
 
+        private static bool HasMouseSensitivityExtra(DS4ControlSettings dcs)
+        {
+            if (dcs == null || dcs.IsExtrasEmpty(dcs.extras))
+                return false;
+
+            string p = dcs.extras;
+            int commas = 0;
+            for (int i = 0; i < p.Length; i++)
+            {
+                if (p[i] == ',')
+                {
+                    commas++;
+                    if (commas == 7)
+                    {
+                        int next = i + 1;
+                        return next < p.Length && p[next] == '1' &&
+                               (next + 1 >= p.Length || p[next + 1] == ',');
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private static bool IsMouseDirectionControl(X360Controls btn)
+        {
+            return btn == X360Controls.MouseUp ||
+                   btn == X360Controls.MouseDown ||
+                   btn == X360Controls.MouseLeft ||
+                   btn == X360Controls.MouseRight;
+        }
+
+        private static bool IsStickMouseMoving(int device, ControlSettingsGroup controlSetGroup, DS4State cState)
+        {
+            int deadzoneL = getLSDeadzone(device) == 0 ? 3 : 0;
+            if (Global.LSOutputSettings[device].mode == StickMode.Controls &&
+                (cState.LX < 128 - deadzoneL || cState.LX > 128 + deadzoneL ||
+                 cState.LY < 128 - deadzoneL || cState.LY > 128 + deadzoneL))
+            {
+                for (var e = controlSetGroup.LS.GetEnumerator(); e.MoveNext();)
+                {
+                    DS4ControlSettings dcs = e.Current;
+                    if (dcs.actionType == DS4ControlSettings.ActionType.Button &&
+                        IsMouseDirectionControl(dcs.action.actionBtn))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            int deadzoneR = getRSDeadzone(device) == 0 ? 3 : 0;
+            if (Global.RSOutputSettings[device].mode == StickMode.Controls &&
+                (cState.RX < 128 - deadzoneR || cState.RX > 128 + deadzoneR ||
+                 cState.RY < 128 - deadzoneR || cState.RY > 128 + deadzoneR))
+            {
+                for (var e = controlSetGroup.RS.GetEnumerator(); e.MoveNext();)
+                {
+                    DS4ControlSettings dcs = e.Current;
+                    if (dcs.actionType == DS4ControlSettings.ActionType.Button &&
+                        IsMouseDirectionControl(dcs.action.actionBtn))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private static void CheckMouseSensSuppression(DS4ControlSettings dcs, int device, DS4State cState,
+            DS4StateExposed eState, Mouse tp, DS4StateFieldMapping fieldMapping)
+        {
+            if (!HasMouseSensitivityExtra(dcs))
+                return;
+
+            if (!GetBoolActionMapping(device, dcs.control, cState, eState, tp, fieldMapping))
+                return;
+
+            int ctrlIdx = (int)dcs.control;
+            if (ctrlIdx >= 0 && ctrlIdx < DS4_CONTROLS_COUNT)
+            {
+                mouseSensSuppressed[device, ctrlIdx] = true;
+                if (IsControlMappedToAlt(device, dcs.control) && altCurrentlyHeld)
+                {
+                    maskNextAltRelease = true;
+                }
+            }
+        }
+
         private static void UpdateShiftTriggerSuppressions(int device, ControlSettingsGroup controlSetGroup,
             DS4State cState, DS4StateExposed eState, Mouse tp, DS4StateFieldMapping fieldMapping)
         {
             for (int c = 0; c < DS4_CONTROLS_COUNT; c++)
             {
+                DS4Controls ctrl = (DS4Controls)c;
                 if (shiftTriggerSuppressed[device, c] &&
-                    !GetBoolMapping(device, (DS4Controls)c, cState, eState, tp, fieldMapping))
+                    !GetBoolMapping(device, ctrl, cState, eState, tp, fieldMapping))
                 {
                     shiftTriggerSuppressed[device, c] = false;
+                }
+
+                if (mouseSensSuppressed[device, c] &&
+                    !GetBoolActionMapping(device, ctrl, cState, eState, tp, fieldMapping))
+                {
+                    mouseSensSuppressed[device, c] = false;
                 }
             }
 
@@ -1371,6 +1470,19 @@ namespace DS4Windows
                 CheckShiftTriggerActivation(e.Current, device, cState, eState, tp, fieldMapping);
             for (var e = controlSetGroup.ExtraDeviceButtons.GetEnumerator(); e.MoveNext();)
                 CheckShiftTriggerActivation(e.Current, device, cState, eState, tp, fieldMapping);
+
+            if (IsStickMouseMoving(device, controlSetGroup, cState))
+            {
+                CheckMouseSensSuppression(controlSetGroup.L2, device, cState, eState, tp, fieldMapping);
+                CheckMouseSensSuppression(controlSetGroup.L2FullPull, device, cState, eState, tp, fieldMapping);
+                CheckMouseSensSuppression(controlSetGroup.R2, device, cState, eState, tp, fieldMapping);
+                CheckMouseSensSuppression(controlSetGroup.R2FullPull, device, cState, eState, tp, fieldMapping);
+
+                for (var e = controlSetGroup.ControlButtons.GetEnumerator(); e.MoveNext();)
+                    CheckMouseSensSuppression(e.Current, device, cState, eState, tp, fieldMapping);
+                for (var e = controlSetGroup.ExtraDeviceButtons.GetEnumerator(); e.MoveNext();)
+                    CheckMouseSensSuppression(e.Current, device, cState, eState, tp, fieldMapping);
+            }
         }
 
         public enum Click { None, Left, Middle, Right, Fourth, Fifth, WUP, WDOWN };
@@ -3814,7 +3926,8 @@ namespace DS4Windows
             bool claimedBySpecialActionCombo = validCtrlIdx &&
                 (specialActionConsumedPriority[device, ctrlIdx] > 1 || specialActionLatchedPriority[device, ctrlIdx] > 1);
             bool suppressedByShiftTriggerUse = validCtrlIdx && !isShiftTriggered && shiftTriggerSuppressed[device, ctrlIdx];
-            bool suppressedByComboTrigger = claimedBySpecialActionCombo || suppressedByShiftTriggerUse;
+            bool suppressedByMouseSens = validCtrlIdx && !isShiftTriggered && mouseSensSuppressed[device, ctrlIdx];
+            bool suppressedByComboTrigger = claimedBySpecialActionCombo || suppressedByShiftTriggerUse || suppressedByMouseSens;
             bool usingShiftAction = false;
 
             if (suppressedByComboTrigger)
@@ -4472,7 +4585,8 @@ namespace DS4Windows
                                 int cIdx = (int)action.trigger[i];
                                 if (cIdx >= 0 && cIdx < DS4_CONTROLS_COUNT &&
                                     (specialActionConsumedPriority[device, cIdx] > trigLen ||
-                                     specialActionLatchedPriority[device, cIdx] > trigLen))
+                                     specialActionLatchedPriority[device, cIdx] > trigLen ||
+                                     (trigLen == 1 && mouseSensSuppressed[device, cIdx])))
                                 {
                                     suppressedByCombo = true;
                                     break;
