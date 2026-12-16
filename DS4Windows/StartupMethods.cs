@@ -17,6 +17,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.TaskScheduler;
@@ -39,9 +40,11 @@ namespace DS4WinWPF
 
         public static bool HasTaskEntry()
         {
-            TaskService ts = new TaskService();
-            Task tasker = ts.FindTask("RunDS4Windows");
-            return tasker != null;
+            using (TaskService ts = new TaskService())
+            {
+                Task tasker = ts.FindTask("RunDS4Windows");
+                return tasker != null;
+            }
         }
 
         public static void WriteStartProgEntry()
@@ -86,19 +89,21 @@ namespace DS4WinWPF
 
         public static void DeleteOldTaskEntry()
         {
-            TaskService ts = new TaskService();
-            Task tasker = ts.FindTask("RunDS4Windows");
-            if (tasker != null)
+            using (TaskService ts = new TaskService())
             {
-                foreach(Microsoft.Win32.TaskScheduler.Action act in tasker.Definition.Actions)
+                Task tasker = ts.FindTask("RunDS4Windows");
+                if (tasker != null)
                 {
-                    if (act.ActionType == TaskActionType.Execute)
+                    foreach (Microsoft.Win32.TaskScheduler.Action act in tasker.Definition.Actions)
                     {
-                        ExecAction temp = act as ExecAction;
-                        if (temp.Path != taskBatPath)
+                        if (act.ActionType == TaskActionType.Execute)
                         {
-                            ts.RootFolder.DeleteTask("RunDS4Windows");
-                            break;
+                            ExecAction temp = act as ExecAction;
+                            if (!string.Equals(temp?.Path, DS4Windows.Global.exelocation, StringComparison.OrdinalIgnoreCase))
+                            {
+                                ts.RootFolder.DeleteTask("RunDS4Windows");
+                                break;
+                            }
                         }
                     }
                 }
@@ -120,31 +125,45 @@ namespace DS4WinWPF
         {
             DeleteTaskEntry();
 
-            // Create new version of task.bat file using current exe
-            // filename. Allow dynamic file
-            RefreshTaskBat();
+            // Clean up legacy task.bat (which broke on paths containing spaces like Program Files (x86))
+            try
+            {
+                if (File.Exists(taskBatPath))
+                {
+                    File.Delete(taskBatPath);
+                }
+            }
+            catch { }
 
-            TaskService ts = new TaskService();
-            TaskDefinition td = ts.NewTask();
-            td.Triggers.Add(new LogonTrigger());
-            string dir = DS4Windows.Global.exedirpath;
-            td.Actions.Add(new ExecAction($@"{dir}\task.bat",
-                "",
-                dir));
+            using (TaskService ts = new TaskService())
+            {
+                TaskDefinition td = ts.NewTask();
+                td.RegistrationInfo.Description = "Launch DS4Windows at user logon";
+                td.Triggers.Add(new LogonTrigger());
 
-            td.Principal.RunLevel = TaskRunLevel.Highest;
-            td.Settings.StopIfGoingOnBatteries = false;
-            td.Settings.DisallowStartIfOnBatteries = false;
-            ts.RootFolder.RegisterTaskDefinition("RunDS4Windows", td);
+                string dir = DS4Windows.Global.exedirpath;
+                td.Actions.Add(new ExecAction(DS4Windows.Global.exelocation, "-m", dir));
+
+                td.Principal.RunLevel = TaskRunLevel.Highest;
+                td.Principal.LogonType = TaskLogonType.InteractiveToken;
+                td.Settings.Priority = ProcessPriorityClass.Normal;
+                td.Settings.ExecutionTimeLimit = TimeSpan.Zero;
+                td.Settings.StopIfGoingOnBatteries = false;
+                td.Settings.DisallowStartIfOnBatteries = false;
+                td.Settings.MultipleInstances = TaskInstancesPolicy.IgnoreNew;
+                ts.RootFolder.RegisterTaskDefinition("RunDS4Windows", td);
+            }
         }
 
         public static void DeleteTaskEntry()
         {
-            TaskService ts = new TaskService();
-            Task tasker = ts.FindTask("RunDS4Windows");
-            if (tasker != null)
+            using (TaskService ts = new TaskService())
             {
-                ts.RootFolder.DeleteTask("RunDS4Windows");
+                Task tasker = ts.FindTask("RunDS4Windows");
+                if (tasker != null)
+                {
+                    ts.RootFolder.DeleteTask("RunDS4Windows");
+                }
             }
         }
 
@@ -156,11 +175,13 @@ namespace DS4WinWPF
 
         public static void LaunchOldTask()
         {
-            TaskService ts = new TaskService();
-            Task tasker = ts.FindTask("RunDS4Windows");
-            if (tasker != null)
+            using (TaskService ts = new TaskService())
             {
-                tasker.Run("");
+                Task tasker = ts.FindTask("RunDS4Windows");
+                if (tasker != null)
+                {
+                    tasker.Run("");
+                }
             }
         }
 
@@ -187,22 +208,6 @@ namespace DS4WinWPF
             }
 
             return result;
-        }
-
-        private static void RefreshTaskBat()
-        {
-            string dir = DS4Windows.Global.exedirpath;
-            string path = $@"{dir}\task.bat";
-            FileStream fileStream = new FileStream(path, FileMode.Create, FileAccess.Write);
-            using (StreamWriter w = new StreamWriter(fileStream))
-            {
-                string temp = string.Empty;
-                w.WriteLine("@echo off"); // Turn off echo
-                w.WriteLine("SET mypath=\"%~dp0\"");
-                temp = $"cmd.exe /c start \"RunDS4Windows\" %mypath%\\{DS4Windows.Global.exeFileName} -m";
-                w.WriteLine(temp);
-                w.WriteLine("exit");
-            }
         }
     }
 }
