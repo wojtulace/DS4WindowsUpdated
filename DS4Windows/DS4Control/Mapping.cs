@@ -725,6 +725,17 @@ namespace DS4Windows
         private static readonly bool[,,] controlPressReleaseArmed = new bool[Global.MAX_DS4_CONTROLLER_COUNT, DS4_CONTROLS_COUNT, 2];
         // Per-device latch suppressing Regular action after a Shift action was triggered, until control is physically released
         private static readonly bool[,] shiftLatchedSuppressed = new bool[Global.MAX_DS4_CONTROLLER_COUNT, DS4_CONTROLS_COUNT];
+        // Per-device latch suppressing a Shift Trigger's own base action (e.g. R1 = Alt)
+        // once any Shift Modifier using that trigger activates, until the trigger button is physically released
+        private static readonly bool[,] shiftTriggerSuppressed = new bool[Global.MAX_DS4_CONTROLLER_COUNT, DS4_CONTROLS_COUNT];
+        // Deferred single-key Shift / Special Action presses waiting for an active Alt trigger to release cleanly
+        private static readonly ushort[,] deferredShiftKeyVk = new ushort[Global.MAX_DS4_CONTROLLER_COUNT, DS4_CONTROLS_COUNT];
+        private static readonly bool[,] deferredShiftKeyScanCode = new bool[Global.MAX_DS4_CONTROLLER_COUNT, DS4_CONTROLS_COUNT];
+        private static readonly Dictionary<int, (ushort vk, bool scanCode)>[] deferredSpecialActionKeys =
+            new Dictionary<int, (ushort vk, bool scanCode)>[Global.MAX_DS4_CONTROLLER_COUNT]
+            {
+                new(), new(), new(), new(), new(), new(), new(), new()
+            };
         // Per-device priority latches for Special Actions combo suppression (zero heap allocations at 1000 Hz)
         private static readonly int[,] specialActionLatchedPriority = new int[Global.MAX_DS4_CONTROLLER_COUNT, DS4_CONTROLS_COUNT];
         private static readonly int[,] specialActionConsumedPriority = new int[Global.MAX_DS4_CONTROLLER_COUNT, DS4_CONTROLS_COUNT];
@@ -1092,9 +1103,10 @@ namespace DS4Windows
                 maskNextAltRelease = true;
             }
 
+            bool releaseAltMaskCtrlNow = false;
             if (pendingAltMaskCtrlRelease && altMaskCtrlSw.ElapsedMilliseconds >= 15)
             {
-                pendingAltMaskCtrlRelease = false;
+                releaseAltMaskCtrlNow = true;
                 if (!IsCtrlHeld(globalState))
                 {
                     uint nativeCtrl = outputKBMMapping.GetRealEventKey(VK_LCONTROL);
@@ -1105,6 +1117,7 @@ namespace DS4Windows
                 }
             }
 
+            bool nextAltHeld = IsAltHeld(globalState);
             globalState.SaveToPrevious(false);
 
             syncStateLock.ExitWriteLock();
@@ -1113,6 +1126,12 @@ namespace DS4Windows
             // Send possible virtual events to system. Only used for FakerInput atm.
             // SendInput version does nothing
             outputKBMHandler.Sync();
+
+            altCurrentlyHeld = nextAltHeld;
+            if (releaseAltMaskCtrlNow)
+            {
+                pendingAltMaskCtrlRelease = false;
+            }
         }
 
         private const ushort VK_CONTROL = 0x11;
@@ -1122,8 +1141,9 @@ namespace DS4Windows
         private const ushort VK_LMENU = 0xA4;
         private const ushort VK_RMENU = 0xA5;
 
+        private static volatile bool altCurrentlyHeld = false;
         private static bool maskNextAltRelease = false;
-        private static bool pendingAltMaskCtrlRelease = false;
+        private static volatile bool pendingAltMaskCtrlRelease = false;
         private static readonly Stopwatch altMaskCtrlSw = new Stopwatch();
 
         private static bool IsMediaOrVolumeKey(ushort vk)
@@ -1186,12 +1206,13 @@ namespace DS4Windows
             {
                 await Task.Delay(35);
                 syncStateLock.EnterWriteLock();
+                bool wasPending = false;
                 bool shouldRelease = false;
                 try
                 {
                     if (pendingAltMaskCtrlRelease)
                     {
-                        pendingAltMaskCtrlRelease = false;
+                        wasPending = true;
                         shouldRelease = !IsCtrlHeld(globalState);
                     }
                 }
@@ -1209,7 +1230,147 @@ namespace DS4Windows
                         outputKBMHandler.Sync();
                     }
                 }
+
+                if (wasPending)
+                {
+                    pendingAltMaskCtrlRelease = false;
+                }
             });
+        }
+
+        private static bool IsAltReleaseBarrierActive()
+        {
+            return altCurrentlyHeld || pendingAltMaskCtrlRelease;
+        }
+
+        private static void WaitForAltReleaseBarrier()
+        {
+            int waitedMs = 0;
+            while ((altCurrentlyHeld || pendingAltMaskCtrlRelease) && waitedMs < 60)
+            {
+                Thread.Sleep(2);
+                waitedMs += 2;
+            }
+            if (waitedMs > 0)
+            {
+                Thread.Sleep(3);
+            }
+        }
+
+        private static void FireDeferredKeyTapAsync(ushort vk, bool useScanCode)
+        {
+            uint realKey = Global.outputKBMMapping.GetRealEventKey(vk);
+            if (realKey == 0) return;
+
+            Task.Run(() =>
+            {
+                WaitForAltReleaseBarrier();
+                if (useScanCode)
+                    outputKBMHandler.PerformKeyPressAlt(realKey);
+                else
+                    outputKBMHandler.PerformKeyPress(realKey);
+                outputKBMHandler.Sync();
+
+                Thread.Sleep(40);
+
+                if (useScanCode)
+                    outputKBMHandler.PerformKeyReleaseAlt(realKey);
+                else
+                    outputKBMHandler.PerformKeyRelease(realKey);
+                outputKBMHandler.Sync();
+            });
+        }
+
+        private static bool IsControlMappedToAlt(int device, DS4Controls control)
+        {
+            DS4ControlSettings dcs = GetDS4CSetting(device, control);
+            return dcs != null &&
+                   dcs.actionType == DS4ControlSettings.ActionType.Key &&
+                   IsAltKey((ushort)dcs.action.actionKey);
+        }
+
+        private static bool HasAltTriggerControl(int device, List<DS4Controls> triggers)
+        {
+            if (triggers == null) return false;
+            for (int i = 0; i < triggers.Count; i++)
+            {
+                if (IsControlMappedToAlt(device, triggers[i]))
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool IsShiftTriggerMappedToAlt(int device, int shiftTrigger)
+        {
+            if (shiftTrigger <= 0 || shiftTrigger >= SHIFT_TRIGGER_MAPPING_LEN || shiftTrigger == TOUCH_FINGER_SHIFT_TRIGGER)
+                return false;
+            return IsControlMappedToAlt(device, shiftTriggerMapping[shiftTrigger]);
+        }
+
+        private static void CheckShiftTriggerActivation(DS4ControlSettings dcs, int device, DS4State cState,
+            DS4StateExposed eState, Mouse tp, DS4StateFieldMapping fieldMapping)
+        {
+            if (dcs == null || dcs.shiftActionType == DS4ControlSettings.ActionType.Default)
+                return;
+
+            int trig = dcs.shiftTrigger;
+            if (trig <= 0 || trig >= SHIFT_TRIGGER_MAPPING_LEN || trig == TOUCH_FINGER_SHIFT_TRIGGER)
+                return;
+
+            if (!ShiftTrigger(trig, device, cState, eState, tp, fieldMapping))
+                return;
+
+            bool active = dcs.shiftActionType == DS4ControlSettings.ActionType.Key
+                ? GetBoolActionMapping(device, dcs.control, cState, eState, tp, fieldMapping)
+                : GetBoolMapping(device, dcs.control, cState, eState, tp, fieldMapping);
+
+            if (!active)
+                return;
+
+            DS4Controls trigCtrl = shiftTriggerMapping[trig];
+            int trigIdx = (int)trigCtrl;
+            if (trigIdx >= 0 && trigIdx < DS4_CONTROLS_COUNT)
+            {
+                shiftTriggerSuppressed[device, trigIdx] = true;
+                if (IsControlMappedToAlt(device, trigCtrl) && altCurrentlyHeld)
+                {
+                    maskNextAltRelease = true;
+                }
+            }
+        }
+
+        private static void UpdateShiftTriggerSuppressions(int device, ControlSettingsGroup controlSetGroup,
+            DS4State cState, DS4StateExposed eState, Mouse tp, DS4StateFieldMapping fieldMapping)
+        {
+            for (int c = 0; c < DS4_CONTROLS_COUNT; c++)
+            {
+                if (shiftTriggerSuppressed[device, c] &&
+                    !GetBoolMapping(device, (DS4Controls)c, cState, eState, tp, fieldMapping))
+                {
+                    shiftTriggerSuppressed[device, c] = false;
+                }
+            }
+
+            if (Global.LSOutputSettings[device].mode == StickMode.Controls)
+            {
+                for (var e = controlSetGroup.LS.GetEnumerator(); e.MoveNext();)
+                    CheckShiftTriggerActivation(e.Current, device, cState, eState, tp, fieldMapping);
+            }
+            if (Global.RSOutputSettings[device].mode == StickMode.Controls)
+            {
+                for (var e = controlSetGroup.RS.GetEnumerator(); e.MoveNext();)
+                    CheckShiftTriggerActivation(e.Current, device, cState, eState, tp, fieldMapping);
+            }
+
+            CheckShiftTriggerActivation(controlSetGroup.L2, device, cState, eState, tp, fieldMapping);
+            CheckShiftTriggerActivation(controlSetGroup.L2FullPull, device, cState, eState, tp, fieldMapping);
+            CheckShiftTriggerActivation(controlSetGroup.R2, device, cState, eState, tp, fieldMapping);
+            CheckShiftTriggerActivation(controlSetGroup.R2FullPull, device, cState, eState, tp, fieldMapping);
+
+            for (var e = controlSetGroup.ControlButtons.GetEnumerator(); e.MoveNext();)
+                CheckShiftTriggerActivation(e.Current, device, cState, eState, tp, fieldMapping);
+            for (var e = controlSetGroup.ExtraDeviceButtons.GetEnumerator(); e.MoveNext();)
+                CheckShiftTriggerActivation(e.Current, device, cState, eState, tp, fieldMapping);
         }
 
         public enum Click { None, Left, Middle, Right, Fourth, Fifth, WUP, WDOWN };
@@ -2554,6 +2715,8 @@ namespace DS4Windows
             //DS4StateFieldMapping outputfieldMapping = new DS4StateFieldMapping(cState, eState, tp);
 
             SyntheticState deviceState = Mapping.deviceState[device];
+            ControlSettingsGroup controlSetGroup = GetControlSettingsGroup(device);
+            UpdateShiftTriggerSuppressions(device, controlSetGroup, cState, eState, tp, fieldMapping);
             if (getProfileActionCount(device) > 0 || useTempProfile[device])
                 MapCustomAction(device, cState, MappedState, eState, tp, ctrl, fieldMapping, outputfieldMapping);
             //if (ctrl.DS4Controllers[device] == null) return;
@@ -2568,7 +2731,6 @@ namespace DS4Windows
             //for (int settingIndex = 0, arlen = tempSettingsList.Count; settingIndex < arlen; settingIndex++)
 
             // Process LS
-            ControlSettingsGroup controlSetGroup = GetControlSettingsGroup(device);
             StickOutputSetting stickSettings = Global.LSOutputSettings[device];
             if (stickSettings.mode == StickMode.Controls)
             {
@@ -3643,22 +3805,22 @@ namespace DS4Windows
                 controlPressReleaseArmed[device, ctrlIdx, 1] = false;
                 if (dcs.shiftActionType == DS4ControlSettings.ActionType.Macro && dcs.shiftAction.actionMacro != null)
                 {
-                    PlayMacro(device, macroControl, string.Empty, null, dcs.shiftAction.actionMacro, DS4Controls.None, dcs.shiftKeyType);
+                    bool waitAltBarrier = IsShiftTriggerMappedToAlt(device, dcs.shiftTrigger) && IsAltReleaseBarrierActive();
+                    PlayMacro(device, macroControl, string.Empty, null, dcs.shiftAction.actionMacro, DS4Controls.None, dcs.shiftKeyType, null, null, false, waitAltBarrier);
                 }
             }
 
             bool suppressedByShiftLatch = validCtrlIdx && !isShiftTriggered && shiftLatchedSuppressed[device, ctrlIdx];
             bool claimedBySpecialActionCombo = validCtrlIdx &&
                 (specialActionConsumedPriority[device, ctrlIdx] > 1 || specialActionLatchedPriority[device, ctrlIdx] > 1);
-            bool isModifierOnlyControl = !isShiftTriggered &&
-                dcs.actionType == DS4ControlSettings.ActionType.Key &&
-                IsKeyboardModifierVk(dcs.action.actionKey);
-            bool suppressedBySpecialAction = claimedBySpecialActionCombo && !isModifierOnlyControl;
+            bool suppressedByShiftTriggerUse = validCtrlIdx && !isShiftTriggered && shiftTriggerSuppressed[device, ctrlIdx];
+            bool suppressedByComboTrigger = claimedBySpecialActionCombo || suppressedByShiftTriggerUse;
             bool usingShiftAction = false;
 
-            if (suppressedBySpecialAction)
+            if (suppressedByComboTrigger)
             {
-                // Suppress non-modifier Controls binding while a multi-button Special Action combo owns this control
+                // Suppress base binding (including modifier keys like R1=Alt) while a multi-button Special Action
+                // or a Shift Modifier using this button as trigger is active, until physically released
                 controlPressReleaseArmed[device, ctrlIdx, 0] = false;
                 controlPressReleaseArmed[device, ctrlIdx, 1] = false;
                 ResetToDefaultValue(dcs.control, MappedState, outputfieldMapping);
@@ -3689,6 +3851,16 @@ namespace DS4Windows
                 actionType = dcs.actionType;
                 actionAlias = dcs.action.actionAlias;
                 keyType = dcs.keyType;
+            }
+
+            // Flush a quick-tapped Shift single-key press that was released before the Alt-release barrier finished
+            if (validCtrlIdx && deferredShiftKeyVk[device, ctrlIdx] != 0 && (!usingShiftAction || !controlCurrentlyActive))
+            {
+                ushort deferredVk = deferredShiftKeyVk[device, ctrlIdx];
+                bool deferredSc = deferredShiftKeyScanCode[device, ctrlIdx];
+                deferredShiftKeyVk[device, ctrlIdx] = 0;
+                deferredShiftKeyScanCode[device, ctrlIdx] = false;
+                FireDeferredKeyTapAsync(deferredVk, deferredSc);
             }
 
             if (usingExtra == DS4Controls.None || usingExtra == dcs.control)
@@ -3820,6 +3992,10 @@ namespace DS4Windows
 
             if (actionType != DS4ControlSettings.ActionType.Default)
             {
+                bool waitShiftAltBarrier = usingShiftAction &&
+                    IsShiftTriggerMappedToAlt(device, dcs.shiftTrigger) &&
+                    IsAltReleaseBarrierActive();
+
                 if (actionType == DS4ControlSettings.ActionType.Macro)
                 {
                     bool active = GetBoolMapping(device, dcs.control, cState, eState, tp, fieldMapping);
@@ -3833,14 +4009,14 @@ namespace DS4Windows
                         else if (controlPressReleaseArmed[device, ctrlIdx, slot])
                         {
                             controlPressReleaseArmed[device, ctrlIdx, slot] = false;
-                            PlayMacro(device, macroControl, string.Empty, null, action.actionMacro, DS4Controls.None, keyType);
+                            PlayMacro(device, macroControl, string.Empty, null, action.actionMacro, DS4Controls.None, keyType, null, null, false, waitShiftAltBarrier);
                         }
                     }
                     else if (active)
                     {
                         if (IsAltTabMacro(action.actionMacro))
                         {
-                            PlayMacro(device, macroControl, string.Empty, null, action.actionMacro, dcs.control, keyType);
+                            PlayMacro(device, macroControl, string.Empty, null, action.actionMacro, dcs.control, keyType, null, null, false, waitShiftAltBarrier);
                         }
                         else
                         {
@@ -3848,7 +4024,7 @@ namespace DS4Windows
                             if (!macrodone[macroIdx])
                             {
                                 macrodone[macroIdx] = true;
-                                PlayMacro(device, macroControl, string.Empty, null, action.actionMacro, dcs.control, keyType, null, null, true);
+                                PlayMacro(device, macroControl, string.Empty, null, action.actionMacro, dcs.control, keyType, null, null, true, waitShiftAltBarrier);
                             }
                         }
                     }
@@ -3866,32 +4042,49 @@ namespace DS4Windows
                     uint resolvedAlias = actionAlias != 0 ? actionAlias : Global.outputKBMMapping.GetRealEventKey(value);
                     if (GetBoolActionMapping(device, dcs.control, cState, eState, tp, fieldMapping))
                     {
-                        SyntheticState.KeyPresses kp;
-                        if (!deviceState.keyPresses.TryGetValue(value, out kp))
+                        if (waitShiftAltBarrier)
                         {
-                            deviceState.keyPresses[value] = kp = new SyntheticState.KeyPresses();
-                            deviceState.nativeKeyAlias[value] = resolvedAlias;
-                        }
-                        else if (deviceState.nativeKeyAlias[value] != resolvedAlias)
-                        {
-                            deviceState.nativeKeyAlias[value] = resolvedAlias;
-                        }
-
-                        if (keyType.HasFlag(DS4KeyType.ScanCode))
-                            kp.current.scanCodeCount++;
-                        else
-                            kp.current.vkCount++;
-
-                        if (keyType.HasFlag(DS4KeyType.Toggle))
-                        {
-                            if (!pressedonce[value])
+                            if (validCtrlIdx)
                             {
-                                kp.current.toggle = !kp.current.toggle;
-                                pressedonce[value] = true;
+                                deferredShiftKeyVk[device, ctrlIdx] = value;
+                                deferredShiftKeyScanCode[device, ctrlIdx] = keyType.HasFlag(DS4KeyType.ScanCode);
                             }
-                            kp.current.toggleCount++;
                         }
-                        kp.current.repeatCount++;
+                        else
+                        {
+                            if (validCtrlIdx)
+                            {
+                                deferredShiftKeyVk[device, ctrlIdx] = 0;
+                                deferredShiftKeyScanCode[device, ctrlIdx] = false;
+                            }
+
+                            SyntheticState.KeyPresses kp;
+                            if (!deviceState.keyPresses.TryGetValue(value, out kp))
+                            {
+                                deviceState.keyPresses[value] = kp = new SyntheticState.KeyPresses();
+                                deviceState.nativeKeyAlias[value] = resolvedAlias;
+                            }
+                            else if (deviceState.nativeKeyAlias[value] != resolvedAlias)
+                            {
+                                deviceState.nativeKeyAlias[value] = resolvedAlias;
+                            }
+
+                            if (keyType.HasFlag(DS4KeyType.ScanCode))
+                                kp.current.scanCodeCount++;
+                            else
+                                kp.current.vkCount++;
+
+                            if (keyType.HasFlag(DS4KeyType.Toggle))
+                            {
+                                if (!pressedonce[value])
+                                {
+                                    kp.current.toggle = !kp.current.toggle;
+                                    pressedonce[value] = true;
+                                }
+                                kp.current.toggleCount++;
+                            }
+                            kp.current.repeatCount++;
+                        }
                     }
                     else
                         pressedonce[value] = false;
@@ -4386,6 +4579,7 @@ namespace DS4Windows
 
                         // Multi-button combo claims its component controls for this tick and latches them until physical release,
                         // suppressing strictly shorter Special Actions (e.g. 2-button combo suppresses 1-button triggers without blocking itself).
+                        bool comboHasAltTrigger = trigLen > 1 && HasAltTriggerControl(device, action.trigger);
                         if (!suppressedByCombo && trigLen > 1 && (rawAllPressed || triggeractivated))
                         {
                             for (int i = 0; i < trigLen; i++)
@@ -4402,6 +4596,11 @@ namespace DS4Windows
                                             specialActionLatchedPriority[device, cIdx] = trigLen;
                                     }
                                 }
+                            }
+
+                            if (comboHasAltTrigger && altCurrentlyHeld)
+                            {
+                                maskNextAltRelease = true;
                             }
                         }
 
@@ -4569,6 +4768,7 @@ namespace DS4Windows
                             else if (action.typeID == SpecialAction.ActionTypeId.Macro)
                             {
                                 actionFound = true;
+                                bool waitSaAltBarrier = comboHasAltTrigger && IsAltReleaseBarrierActive();
                                 if (!action.pressRelease)
                                 {
                                     // Macro run when trigger keys are pressed down (the default behaviour)
@@ -4583,7 +4783,7 @@ namespace DS4Windows
                                         }
                                         */
 
-                                        PlayMacro(device, macroControl, String.Empty, action.macro, null, DS4Controls.None, keyType, action, actionDone[index]);
+                                        PlayMacro(device, macroControl, String.Empty, action.macro, null, DS4Controls.None, keyType, action, actionDone[index], false, waitSaAltBarrier);
                                     }
                                     else
                                     {
@@ -4608,7 +4808,7 @@ namespace DS4Windows
                                             }
                                             */
 
-                                            PlayMacro(device, macroControl, String.Empty, action.macro, null, DS4Controls.None, keyType, action, null);
+                                            PlayMacro(device, macroControl, String.Empty, action.macro, null, DS4Controls.None, keyType, action, null, false, waitSaAltBarrier);
                                         }
                                     }
                                     else
@@ -4626,29 +4826,51 @@ namespace DS4Windows
                                     ushort key;
                                     ushort.TryParse(action.details, out key);
                                     uint realKey = Global.outputKBMMapping.GetRealEventKey(key);
+                                    bool waitSaAltBarrier = comboHasAltTrigger && IsAltReleaseBarrierActive();
                                     if (uTriggerCount == 0)
                                     {
-                                        SyntheticState.KeyPresses kp;
-                                        if (!deviceState[device].keyPresses.TryGetValue(key, out kp))
+                                        if (waitSaAltBarrier)
                                         {
-                                            deviceState[device].keyPresses[key] = kp = new SyntheticState.KeyPresses();
-                                            deviceState[device].nativeKeyAlias[key] = realKey;
+                                            deferredSpecialActionKeys[device][index] = (key, action.keyType.HasFlag(DS4KeyType.ScanCode));
                                         }
-                                        else if (deviceState[device].nativeKeyAlias[key] != realKey)
-                                        {
-                                            deviceState[device].nativeKeyAlias[key] = realKey;
-                                        }
-
-                                        if (action.keyType.HasFlag(DS4KeyType.ScanCode))
-                                            kp.current.scanCodeCount++;
                                         else
-                                            kp.current.vkCount++;
+                                        {
+                                            deferredSpecialActionKeys[device].Remove(index);
 
-                                        kp.current.repeatCount++;
+                                            SyntheticState.KeyPresses kp;
+                                            if (!deviceState[device].keyPresses.TryGetValue(key, out kp))
+                                            {
+                                                deviceState[device].keyPresses[key] = kp = new SyntheticState.KeyPresses();
+                                                deviceState[device].nativeKeyAlias[key] = realKey;
+                                            }
+                                            else if (deviceState[device].nativeKeyAlias[key] != realKey)
+                                            {
+                                                deviceState[device].nativeKeyAlias[key] = realKey;
+                                            }
+
+                                            if (action.keyType.HasFlag(DS4KeyType.ScanCode))
+                                                kp.current.scanCodeCount++;
+                                            else
+                                                kp.current.vkCount++;
+
+                                            kp.current.repeatCount++;
+                                        }
                                     }
                                     else if (action.keyType.HasFlag(DS4KeyType.ScanCode))
                                     {
-                                        outputKBMHandler.PerformKeyPressAlt(realKey);
+                                        if (waitSaAltBarrier)
+                                        {
+                                            Task.Run(() =>
+                                            {
+                                                WaitForAltReleaseBarrier();
+                                                outputKBMHandler.PerformKeyPressAlt(realKey);
+                                                outputKBMHandler.Sync();
+                                            });
+                                        }
+                                        else
+                                        {
+                                            outputKBMHandler.PerformKeyPressAlt(realKey);
+                                        }
                                         if (IsMediaOrVolumeKey(key) && IsAltHeld(globalState))
                                         {
                                             maskNextAltRelease = true;
@@ -4656,7 +4878,19 @@ namespace DS4Windows
                                     }
                                     else
                                     {
-                                        outputKBMHandler.PerformKeyPress(realKey);
+                                        if (waitSaAltBarrier)
+                                        {
+                                            Task.Run(() =>
+                                            {
+                                                WaitForAltReleaseBarrier();
+                                                outputKBMHandler.PerformKeyPress(realKey);
+                                                outputKBMHandler.Sync();
+                                            });
+                                        }
+                                        else
+                                        {
+                                            outputKBMHandler.PerformKeyPress(realKey);
+                                        }
                                         if (IsMediaOrVolumeKey(key) && IsAltHeld(globalState))
                                         {
                                             maskNextAltRelease = true;
@@ -4785,6 +5019,14 @@ namespace DS4Windows
                                         actionDone[index].dev[device] = false;
                                         action.pressRelease = false;
                                     }
+                                }
+                            }
+                            else if (action.typeID == SpecialAction.ActionTypeId.Key)
+                            {
+                                if (deferredSpecialActionKeys[device].TryGetValue(index, out var deferredSaKey))
+                                {
+                                    deferredSpecialActionKeys[device].Remove(index);
+                                    FireDeferredKeyTapAsync(deferredSaKey.vk, deferredSaKey.scanCode);
                                 }
                             }
                             else if (action.typeID != SpecialAction.ActionTypeId.Key &&
@@ -5116,25 +5358,29 @@ namespace DS4Windows
         // Play macro as a background task. Optionally the new macro play waits for completion of a previous macro execution (synchronized macro special action). 
         // Macro steps are defined either as macrostr string value, macroLst list<int> object or as macroArr integer array. Only one of these should have a valid macro definition when this method is called.
         // If the macro definition is a macroStr string value then it will be converted as integer array on the fl. If steps are already defined as list or array of integers then there is no need to do type cast conversion.
-        private static void PlayMacro(int device, bool[] macrocontrol, string macroStr, List<int> macroLst, int[] macroArr, DS4Controls control, DS4KeyType keyType, SpecialAction action = null, ActionState actionDoneState = null, bool skipMacroDoneCheck = false)
+        private static void PlayMacro(int device, bool[] macrocontrol, string macroStr, List<int> macroLst, int[] macroArr, DS4Controls control, DS4KeyType keyType, SpecialAction action = null, ActionState actionDoneState = null, bool skipMacroDoneCheck = false, bool waitForAltBarrier = false)
         {
             if (action != null && action.synchronized)
             {
                 // Run special action macros in synchronized order (ie. FirstIn-FirstOut). The trigger control name string is the execution queue identifier (ie. each unique trigger combination has an own synchronization queue).
                 if (!macroTaskQueue[device].TryGetValue(action.controls, out Task prevTask))
-                    macroTaskQueue[device].Add(action.controls, (Task.Factory.StartNew(() => PlayMacroTask(device, macroControl, macroStr, macroLst, macroArr, control, keyType, action, actionDoneState, skipMacroDoneCheck))));
+                    macroTaskQueue[device].Add(action.controls, (Task.Factory.StartNew(() => PlayMacroTask(device, macroControl, macroStr, macroLst, macroArr, control, keyType, action, actionDoneState, skipMacroDoneCheck, waitForAltBarrier))));
                 else
-                    macroTaskQueue[device][action.controls] = prevTask.ContinueWith((x) => PlayMacroTask(device, macroControl, macroStr, macroLst, macroArr, control, keyType, action, actionDoneState, skipMacroDoneCheck));
+                    macroTaskQueue[device][action.controls] = prevTask.ContinueWith((x) => PlayMacroTask(device, macroControl, macroStr, macroLst, macroArr, control, keyType, action, actionDoneState, skipMacroDoneCheck, waitForAltBarrier));
             }
             else
                 // Run macro as "fire and forget" background task. No need to wait for completion of any of the other macros. 
                 // If the same trigger macro is re-launched while previous macro is still running then the order of parallel macros is not guaranteed.
-                Task.Factory.StartNew(() => PlayMacroTask(device, macroControl, macroStr, macroLst, macroArr, control, keyType, action, actionDoneState, skipMacroDoneCheck));
+                Task.Factory.StartNew(() => PlayMacroTask(device, macroControl, macroStr, macroLst, macroArr, control, keyType, action, actionDoneState, skipMacroDoneCheck, waitForAltBarrier));
         }
 
         // Play through a macro. The macro steps are defined either as string, List or Array object (always only one of those parameters is set to a valid value)
-        private static void PlayMacroTask(int device, bool[] macrocontrol, string macroStr, List<int> macroLst, int[] macroArr, DS4Controls control, DS4KeyType keyType, SpecialAction action, ActionState actionDoneState, bool skipMacroDoneCheck = false)
+        private static void PlayMacroTask(int device, bool[] macrocontrol, string macroStr, List<int> macroLst, int[] macroArr, DS4Controls control, DS4KeyType keyType, SpecialAction action, ActionState actionDoneState, bool skipMacroDoneCheck = false, bool waitForAltBarrier = false)
         {
+            if (waitForAltBarrier)
+            {
+                WaitForAltReleaseBarrier();
+            }
             if (!String.IsNullOrEmpty(macroStr))
             {
                 string[] skeys;
